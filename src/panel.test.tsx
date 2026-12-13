@@ -3,7 +3,7 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import { MESSAGES } from './copy'
 import type { Inventory } from './inventory'
 import * as panel from './panel'
-import type { DeleteResult, LaunchResult, SaveResult } from './protocol'
+import type { DeleteResult, LaunchInput, LaunchResult, SaveResult } from './protocol'
 import type { Profile, Provider, Store } from './store'
 import { ENABLED, LUNA, OPUS, SAMPLE_STORE } from './test-fixtures'
 
@@ -15,7 +15,7 @@ const focused: NonNullable<Context> = { workspaceId: 'w1', branch: 'main', displ
 
 type Setup = {
   context?: Context
-  launch?: (input: { profileId: string }) => LaunchResult
+  launch?: (input: LaunchInput) => LaunchResult
   saveProfile?: (input: { profile: Profile }) => SaveResult
   saveProvider?: (input: { provider: Provider }) => SaveResult
   deleteProvider?: (input: { providerId: string }) => DeleteResult
@@ -37,6 +37,7 @@ type Setup = {
 async function open(setup: Setup = {}) {
   const state = { context: setup.context === undefined ? focused : setup.context }
   const launches: string[] = []
+  const launchInputs: LaunchInput[] = []
   const refreshes: number[] = []
   const announcedLocales: string[] = []
   const profileSaves: Profile[] = []
@@ -65,8 +66,9 @@ async function open(setup: Setup = {}) {
         return setup.agentsRefresh ? setup.agentsRefresh() : inventory
       }),
       'avatars.list': track('avatars.list', () => ({ files: setup.avatars ?? ['avatars/deepseek.png', 'avatars/qwen.png'] })),
-      'profile.launch': track('profile.launch', (input: { profileId: string }) => {
+      'profile.launch': track('profile.launch', (input: LaunchInput) => {
         launches.push(input.profileId)
+        launchInputs.push(input)
         return setup.launch ? setup.launch(input) : { ok: true as const }
       }),
       'profile.save': track('profile.save', (input: { profile: Profile }) => {
@@ -87,7 +89,7 @@ async function open(setup: Setup = {}) {
     results: { 'workspace.readContext': () => state.context }
   })
   const view = await mount(panel, { host, persisted: setup.persisted, theme: setup.theme, locale: setup.locale ?? 'fr-FR' })
-  return { view, state, launches, refreshes, announcedLocales, requestOrder, profileSaves, providerSaves, favorites }
+  return { view, state, launches, launchInputs, refreshes, announcedLocales, requestOrder, profileSaves, providerSaves, favorites }
 }
 
 type View = Awaited<ReturnType<typeof open>>['view']
@@ -430,8 +432,25 @@ test('shows a placeholder under an agent without profile', async () => {
 
 test('launches a profile in the focused workspace', async () => {
   const { view, launches } = await open()
+  await view.press({ label: 'Lancer Opus' })
+  assert.deepEqual(launches, ['opus'])
+  await expectClean(view)
+})
+
+test('shows the provider and endpoint and launches only after explicit confirmation', async () => {
+  const { view, launchInputs } = await open()
   await view.press({ label: 'Lancer DeepSeek 4.1 Flash' })
-  assert.deepEqual(launches, ['deepseek-flash'])
+  assert.notEqual(view.find({ text: COPY.confirmProviderLaunch('DeepSeek 4.1 Flash', 'Ollama') }), null)
+  assert.notEqual(view.find({ text: 'http://localhost:11434' }), null)
+  assert.deepEqual(launchInputs, [])
+  await view.press({ text: COPY.cancel })
+  assert.deepEqual(launchInputs, [])
+  await view.press({ label: 'Lancer DeepSeek 4.1 Flash' })
+  await view.press({ text: 'Lancer DeepSeek 4.1 Flash' })
+  assert.deepEqual(launchInputs, [{
+    profileId: 'deepseek-flash',
+    confirmation: { providerId: 'ollama', name: 'Ollama', baseUrl: 'http://localhost:11434', workspaceId: 'w1' }
+  }])
   await expectClean(view)
 })
 
@@ -452,6 +471,7 @@ test('shows why a launch failed', async () => {
     launch: () => ({ ok: false, reason: '« DeepSeek 4.1 Flash » : fournisseur introuvable.' })
   })
   await view.press({ label: 'Lancer DeepSeek 4.1 Flash' })
+  await view.press({ text: 'Lancer DeepSeek 4.1 Flash' })
   assert.notEqual(view.find({ text: /fournisseur introuvable/ }), null)
   await expectClean(view)
 })
@@ -459,6 +479,7 @@ test('shows why a launch failed', async () => {
 test('clears a launch failure when the store changes', async () => {
   const { view } = await open({ launch: () => ({ ok: false, reason: 'Le routage a échoué.' }) })
   await view.press({ label: 'Lancer DeepSeek 4.1 Flash' })
+  await view.press({ text: 'Lancer DeepSeek 4.1 Flash' })
   assert.notEqual(view.find({ text: /routage a échoué/ }), null)
   await view.post('store.changed', { ...SAMPLE_STORE, lastProfileId: 'deepseek-flash' })
   assert.equal(view.find({ text: /routage a échoué/ }), null)
@@ -858,7 +879,7 @@ test('the provider form is in English, with its own validation message', async (
   assert.deepEqual(providerSaves, [])
   assert.notEqual(view.find({ text: 'Line 1: expected NAME=value.' }), null)
   await view.type({ label: 'Token' }, 'sk-0123456789abcdef')
-  assert.notEqual(view.find({ text: 'Token stored in plain text in the plugin; prefer a $NAME reference.' }), null)
+  assert.notEqual(view.find({ text: 'Use a $NAME reference or the ollama placeholder.' }), null)
   await expectClean(view)
 })
 

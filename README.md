@@ -1,3 +1,5 @@
+> **Fork** [chizhikovnikita/orca-plugin-agent-profiles](https://github.com/chizhikovnikita/orca-plugin-agent-profiles), derived from [eRom/orca-plugin-agent-profiles](https://github.com/eRom/orca-plugin-agent-profiles). For a reviewed revision, follow the [installation and verification guide](docs/security/SECURE_INSTALLATION.md). Replace `<reviewed-40-hex-commit>` with the full approved SHA once published.
+
 # Agent Profiles
 
 **Launch Orca's coding agents with saved profiles: model, effort, extra arguments and, for Claude, a third-party provider such as Ollama or OpenRouter.**
@@ -8,18 +10,16 @@
 
 ![The Agents panel: one group per enabled agent, each profile showing its model, effort and provider, beside the command a Claude profile launches through Ollama](media/cover.png)
 
-Orca lets you pick an agent, but every launch starts from the same command. Agent Profiles adds an **Agents** panel where each agent you enabled in Orca gets its own group of profiles: *Opus on high effort*, *DeepSeek through Ollama*, *Codex with a custom config*. One click on ▷ launches the profile in the active workspace.
+Orca lets you pick an agent, but every launch starts from the same command. Agent Profiles adds an **Agents** panel where each agent you enabled in Orca gets its own group of profiles: *Opus on high effort*, *DeepSeek through Ollama*, *Codex with a custom config*. Select ▷ to launch a profile in the active workspace. Profiles with providers show a confirmation first.
 
 ## Install
 
-From the Orca plugin directory:
-
-[Open in Orca](https://orca.dev/plugins/erom.agent-profiles?catalog=community)
+Open **Settings → Plugins → Add plugin → From a Git URL** and paste `https://github.com/chizhikovnikita/orca-plugin-agent-profiles.git#<reviewed-40-hex-commit>`.
 
 Or from the command line:
 
 ```sh
-orca plugin install eRom/orca-plugin-agent-profiles
+orca plugin install 'https://github.com/chizhikovnikita/orca-plugin-agent-profiles.git#<reviewed-40-hex-commit>'
 ```
 
 Orca shows the access the plugin asks for (see [What it can access](#what-it-can-access)) and enables it once you approve. The panel then appears in the right sidebar under the robot icon.
@@ -30,8 +30,8 @@ Orca shows the access the plugin asks for (see [What it can access](#what-it-can
 - **Profiles** show an avatar or a monogram, the name, a "model · effort · provider" summary, and a badge on the last profile launched. ▷ launches, ✎ edits.
 - **The form adapts to the agent**: model and effort fields appear only when the agent accepts them (Claude, Codex, Grok, Antigravity, Pi, CodeBuddy and others), extra arguments always.
 - **Providers for Claude**: a base URL, a token and extra environment variables, shared between profiles. Any Anthropic-compatible endpoint works (Ollama, OpenRouter, a local gateway).
-- **Favorites in the status bar**: ☆ on a profile pins it, up to five. Each favorite gets its own status bar item that launches it in one click, also available as *Agents: launch favorite 1* to *5* in the command palette. A favorite whose agent you disable in Orca keeps its slot; enable the agent again to unpin it.
-- **Relaunch the last profile** with `Mod+Alt+L` or the command *Agents: relaunch last profile*, whatever its agent.
+- **Favorites in the status bar**: ☆ pins up to five profiles. Launch a favorite without a provider from its status bar item or the corresponding *Agents: launch favorite* command. A favorite whose agent you disable in Orca keeps its slot. Enable the agent again to unpin it.
+- **Relaunch the last profile** without a provider with `Mod+Alt+L` or *Agents: relaunch last profile*. For a profile with a provider, use the confirmation in the Agents panel.
 - **Avatars**: bundled agent icons and model brand icons, picked in the profile form.
 
 The panel follows Orca's language: French when Orca is set to French, English otherwise (English and French are the two interface languages). Orca hands a panel its language only when the panel opens, so after changing Orca's language, close and reopen the panel to switch. The shortcut's messages and the launch refusals use the language the panel last saw, which is English until the panel has been opened once.
@@ -40,13 +40,9 @@ The panel follows Orca's language: French when Orca is set to French, English ot
 
 When you launch a profile, the plugin's `agent.launch.before` hook rewrites the agent's command: it removes any model or effort flag already set in Orca's settings, then adds the profile's own flags and extra arguments. An effort left on *Orca's default* leaves the command untouched.
 
-For Claude with a provider, any launch whose `--model` matches the profile is routed to that provider, wherever it comes from (command palette, CLI, automation):
+For a Claude profile with a provider, select ▷ in the Agents panel, review the provider name and base URL, then confirm **Launch**. Confirm each launch. Favorites and relaunch commands direct you to the panel for profiles with providers. Model names carry no routing instructions for native Orca launches, CLI commands or automation.
 
-```sh
-orca agent launch --agent claude --model 'deepseek-v4.1-flash:cloud[1m]'
-```
-
-Other agents are never modified outside the panel.
+The saved provider base URL controls routing. The launch is refused if the provider name, endpoint or active workspace differs from the confirmation.
 
 ### Tokens
 
@@ -54,7 +50,7 @@ A token written as `$NAME` (for example `$OPENROUTER_API_KEY`) is never read by 
 
 On Windows, the assignment is written for PowerShell (`$env:NAME`), and the variable must exist in your Windows account's environment variables. After adding one, sign out of Windows and back in: Orca's terminals come from a background process that keeps running when you restart Orca, with the variables it started with.
 
-A literal token is accepted but stored in clear in the plugin's storage, and passed only through the launch environment, never on the command line. The form warns about it.
+Use a `$NAME` reference for tokens. The nonsecret `ollama` placeholder remains available. Replace legacy literal tokens and rotate them if exposed. Old copies may remain in backups. Do not store secrets in extra variables, URLs or arguments. Remote providers require HTTPS. Local HTTP is limited to loopback.
 
 ## What it can access
 
@@ -84,7 +80,8 @@ Beyond Orca's API, the worker:
 - **The agent table** (commands, model and effort flags) is bundled in `src/agents.ts` and must be updated when Orca adds or changes an agent.
 - **No prompt at launch**: Orca does not pass a prompt given by a plugin to the agent.
 - **Resumed and restored sessions are not routed**: Orca does not send them through the launch hook, so they start without the profile.
-- **A native launch of the same agent** within 15 seconds of a panel launch whose profile was not yet consumed may receive that profile.
+- **Concurrent launches of the same agent** can race within the 15-second window while Orca delivers the confirmed profile to its launch hook. Orca's hook supplies no identifier tying it to a particular launch request.
+- **Late hooks** deny the matching launch after 15 seconds. If Orca skips the hook entirely, the warning comes after the terminal starts. Close it before entering any prompt and check the active account. Avoid parallel launches of the same agent.
 
 ## Development
 

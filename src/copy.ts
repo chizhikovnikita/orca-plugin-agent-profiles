@@ -39,12 +39,17 @@ export type Messages = {
   noFavoriteInSlot: (slot: number) => string
   /** Infobulle d'un favori dans la barre d'état : « Lancer Opus (Claude) ». */
   favoriteTooltip: (name: string, agentLabel: string) => string
+  secureEndpoint: string
+  reservedEnv: string
   literalToken: string
   /** Inséré dans `${NOM:?…}` du shell : ni `"`, ni `}`, ni `$`, ni accent grave, ni antislash. */
   envMissing: string
   /** Même rôle sous Windows PowerShell, dans une chaîne entre apostrophes : aucun caractère interdit. */
   envMissingWindows: string
   providerShellUnsupported: string
+  providerConfirmationRequired: string
+  providerConfirmationChanged: string
+  launchExpired: string
 
   // Panneau : groupes par agent, fournisseurs, états.
   tabProviders: string
@@ -54,6 +59,7 @@ export type Messages = {
   editProviderTitle: string
   refreshAgents: string
   launch: (name: string) => string
+  confirmProviderLaunch: (name: string, provider: string) => string
   edit: (name: string) => string
   addFavorite: (name: string) => string
   removeFavorite: (name: string) => string
@@ -126,12 +132,17 @@ const fr: Messages = {
     `${max} favoris au plus. Épinglés mais masqués, leur agent étant désactivé : ${names}. Réactive l'agent pour retirer leur étoile.`,
   noFavoriteInSlot: (slot) => `Aucun favori à l'emplacement ${slot}.`,
   favoriteTooltip: (name, agentLabel) => `Lancer ${name} (${agentLabel})`,
-  literalToken: 'Jeton stocké en clair dans le plugin ; préfère une référence $NOM.',
+  secureEndpoint: 'Utilise HTTPS ou HTTP local, sans identifiants, paramètres ni fragment.',
+  reservedEnv: 'Les variables de routage sont réservées. Utilise $NOM pour les secrets.',
+  literalToken: 'Utilise une référence $NOM ou la valeur de test ollama.',
   envMissing: 'absente du shell, exporte-la dans ~/.zshenv',
   envMissingWindows:
     "absente du shell, crée-la dans les variables d'environnement de ton compte Windows, puis ferme ta session Windows et rouvre-la",
   providerShellUnsupported:
     "Les fournisseurs demandent PowerShell sous Windows : choisis-le comme shell des terminaux dans les réglages d'Orca.",
+  providerConfirmationRequired: 'Ouvre le panneau Agents et confirme le fournisseur pour lancer ce profil.',
+  providerConfirmationChanged: 'Le profil, le fournisseur ou le workspace a changé. Vérifie le fournisseur et confirme à nouveau.',
+  launchExpired: 'La demande de lancement a expiré. Vérifie le profil et réessaie.',
 
   tabProviders: 'Fournisseurs',
   newProfileFor: (label) => `Nouveau profil ${label}`,
@@ -140,6 +151,7 @@ const fr: Messages = {
   editProviderTitle: 'Modifier le fournisseur',
   refreshAgents: 'Actualiser les agents',
   launch: (name) => `Lancer ${name}`,
+  confirmProviderLaunch: (name, provider) => `Lancer ${name} via ${provider} ?`,
   edit: (name) => `Modifier ${name}`,
   addFavorite: (name) => `Épingler ${name} dans la barre d'état`,
   removeFavorite: (name) => `Retirer ${name} de la barre d'état`,
@@ -220,10 +232,15 @@ const en: Messages = {
     `${max} favorites at most. Pinned but hidden because their agent is disabled: ${names}. Enable the agent to unstar them.`,
   noFavoriteInSlot: (slot) => `No favorite in slot ${slot}.`,
   favoriteTooltip: (name, agentLabel) => `Launch ${name} (${agentLabel})`,
-  literalToken: 'Token stored in plain text in the plugin; prefer a $NAME reference.',
+  secureEndpoint: 'Use HTTPS or loopback HTTP without credentials, query or fragment.',
+  reservedEnv: 'Routing variables are reserved. Use $NAME references for secrets.',
+  literalToken: 'Use a $NAME reference or the ollama placeholder.',
   envMissing: 'missing from the shell, export it in ~/.zshenv',
   envMissingWindows: "missing from the shell, add it to your Windows account's environment variables, then sign out of Windows and back in",
   providerShellUnsupported: "Providers need PowerShell on Windows: pick it as the terminal shell in Orca's settings.",
+  providerConfirmationRequired: 'Open the Agents panel and confirm the provider to launch this profile.',
+  providerConfirmationChanged: 'The profile, provider, or workspace changed. Review the provider and confirm again.',
+  launchExpired: 'The launch request expired. Review the profile and try again.',
 
   tabProviders: 'Providers',
   newProfileFor: (label) => `New ${label} profile`,
@@ -232,6 +249,7 @@ const en: Messages = {
   editProviderTitle: 'Edit provider',
   refreshAgents: 'Refresh agents',
   launch: (name) => `Launch ${name}`,
+  confirmProviderLaunch: (name, provider) => `Launch ${name} through ${provider}?`,
   edit: (name) => `Edit ${name}`,
   addFavorite: (name) => `Pin ${name} to the status bar`,
   removeFavorite: (name) => `Unpin ${name} from the status bar`,

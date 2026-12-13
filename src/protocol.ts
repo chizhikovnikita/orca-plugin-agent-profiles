@@ -5,6 +5,10 @@ import type { FieldErrors, Profile, Provider, Store } from './store'
 export type SaveResult = { ok: true; store: Store } | { ok: false; errors: FieldErrors }
 export type DeleteResult = { ok: true; store: Store } | { ok: false; error: string }
 export type LaunchResult = { ok: true } | { ok: false; reason: string }
+export type LaunchInput = {
+  profileId: string
+  confirmation?: { providerId: string; name: string; baseUrl: string; workspaceId: string }
+}
 
 declare module 'orca' {
   interface PluginRequests {
@@ -15,7 +19,7 @@ declare module 'orca' {
     'profile.delete': { input: { profileId: string }; output: DeleteResult }
     'provider.save': { input: { provider: Provider }; output: SaveResult }
     'provider.delete': { input: { providerId: string }; output: DeleteResult }
-    'profile.launch': { input: { profileId: string }; output: LaunchResult }
+    'profile.launch': { input: LaunchInput; output: LaunchResult }
     /** Épingle ou retire un profil de la barre d'état ; refuse au-delà de `MAX_FAVORITES`. */
     'profile.favorite': { input: { profileId: string; favorite: boolean }; output: DeleteResult }
     'agents.list': { output: Inventory }

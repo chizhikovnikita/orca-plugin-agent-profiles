@@ -30,6 +30,7 @@ import { themedIcon } from './icons'
 import type { Inventory } from './inventory'
 import { openProfileForm, profileForm, renderProfileForm } from './profile-form'
 import { openProviderForm, providerForm, renderProviderForm } from './provider-form'
+import type { LaunchInput } from './protocol'
 import { favoriteProfiles, MAX_FAVORITES, type Profile, type Provider, type Store } from './store'
 
 type WorkspaceContext = { workspaceId?: string } | null
@@ -50,6 +51,11 @@ const workspaceId = atom<string | null | undefined>(undefined)
 const refreshing = atom(false)
 /** Raison du dernier lancement refusé ; reste affichée jusqu'au prochain lancement ou changement du store. */
 const launchFailure = atom<string | null>(null)
+const pendingLaunch = atom<{
+  profileId: string
+  profileName: string
+  confirmation: NonNullable<LaunchInput['confirmation']>
+} | null>(null)
 /** Raison du dernier changement de favori refusé (plus de place, profil disparu). */
 const favoriteFailure = atom<string | null>(null)
 /** Agents dont le groupe est replié ; gardé d'une session d'Orca à l'autre, le même pour tous les workspaces. */
@@ -128,7 +134,28 @@ async function runLaunch(request: Promise<{ ok: true } | { ok: false; reason: st
   }
 }
 
-const launch = (profile: Profile): Promise<void> => runLaunch(plugin.request('profile.launch', { profileId: profile.id }))
+function launch(current: Store, profile: Profile): Promise<void> | void {
+  if (profile.providerId === null) return runLaunch(plugin.request('profile.launch', { profileId: profile.id }))
+  const provider = current.providers.find((entry) => entry.id === profile.providerId)
+  const workspace = read(workspaceId)
+  if (!provider || typeof workspace !== 'string') {
+    set(launchFailure, provider ? copy().noWorkspace : copy().profileProviderMissing(profile.name))
+    return
+  }
+  set(launchFailure, null)
+  set(pendingLaunch, {
+    profileId: profile.id,
+    profileName: profile.name,
+    confirmation: { providerId: provider.id, name: provider.name, baseUrl: provider.baseUrl, workspaceId: workspace }
+  })
+}
+
+function confirmLaunch(): Promise<void> | void {
+  const pending = read(pendingLaunch)
+  if (!pending) return
+  set(pendingLaunch, null)
+  return runLaunch(plugin.request('profile.launch', { profileId: pending.profileId, confirmation: pending.confirmation }))
+}
 
 /** Le worker renvoie le store et le diffuse par `store.changed` ; seul un refus s'affiche ici. */
 async function toggleFavorite(profile: Profile, favorite: boolean): Promise<void> {
@@ -248,7 +275,7 @@ function renderProfileRow(current: Store, spec: AgentSpec, profile: Profile, can
           variant="ghost"
           size="sm"
           disabled={!canLaunch}
-          onPress={() => launch(profile)}
+          onPress={() => launch(current, profile)}
         />
         <IconButton
           icon="edit"
@@ -412,6 +439,21 @@ export default function Panel() {
   }
   if (read(providerForm) !== null) {
     return renderProviderForm(applyStore)
+  }
+  const pending = read(pendingLaunch)
+  if (pending) {
+    return (
+      <Stack gap="sm">
+        <Text weight="semibold">{m.confirmProviderLaunch(pending.profileName, pending.confirmation.name)}</Text>
+        <Text>{pending.confirmation.baseUrl}</Text>
+        <Row gap="sm">
+          <Button variant="outline" onPress={() => set(pendingLaunch, null)}>
+            {m.cancel}
+          </Button>
+          <Button onPress={confirmLaunch}>{m.launch(pending.profileName)}</Button>
+        </Row>
+      </Stack>
+    )
   }
 
   const id = read(workspaceId)

@@ -6,8 +6,8 @@ import { agentById } from './agents'
 import { listAvatarFiles, pluginDirectory } from './avatars'
 import { LOCALES, localeOf, MESSAGES, type Locale, type Messages } from './copy'
 import { detectAgents, enabledAgents, REAL_INVENTORY_DEPS, type Inventory, type InventoryDeps } from './inventory'
-import { applyProfile, dialectFor, findProfileByModel, readFlag, supportsProviders } from './launch'
-import type { DeleteResult, LaunchResult, SaveResult } from './protocol'
+import { applyProfile, supportsProviders } from './launch'
+import type { DeleteResult, LaunchInput, LaunchResult, SaveResult } from './protocol'
 import {
   EMPTY_STORE,
   favoriteProfiles,
@@ -43,7 +43,7 @@ export const favoriteItemId = (slot: number): string => `favorite-${slot}`
 export const favoriteCommandId = (slot: number): string => `agentProfiles.favorite${slot}`
 
 type StatusItem = { id: string; text?: string; icon?: 'star'; tooltip?: string; visible: boolean }
-type Pending = { profileId: string; agentId: string; source: Source; at: number }
+type Pending = { profile: Profile; provider: Provider | null; source: Source; at: number }
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 /** Code d'une erreur de l'hôte (`unknown_method`, `unavailable`…), pour les logs. */
@@ -219,20 +219,48 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
     return run
   }
 
-  const launchProfile = (profileId: string, source: Source): Promise<LaunchResult> =>
-    enqueueLaunch(() => runLaunch(profileId, source))
+  const launchProfile = (input: LaunchInput, source: Source): Promise<LaunchResult> =>
+    enqueueLaunch(() => runLaunch(input, source))
 
-  async function runLaunch(profileId: string, source: Source): Promise<LaunchResult> {
+  async function runLaunch({ profileId, confirmation }: LaunchInput, source: Source): Promise<LaunchResult> {
     await ready
     lastDenyReason = null
     const profile = store.profiles.find((p) => p.id === profileId)
     if (!profile) return { ok: false, reason: m().profileNotFound }
     if (!agentById(profile.agentId)) return { ok: false, reason: m().agentUnknown }
+    if (profile.providerId !== null && (source !== 'panel' || !confirmation)) {
+      return { ok: false, reason: m().providerConfirmationRequired }
+    }
+    const provider = profile.providerId === null ? null : store.providers.find((p) => p.id === profile.providerId)
+    if (provider === undefined) return { ok: false, reason: m().profileProviderMissing(profile.name) }
+    if (
+      confirmation &&
+      (!provider ||
+        confirmation.providerId !== provider.id ||
+        confirmation.name !== provider.name ||
+        confirmation.baseUrl !== provider.baseUrl)
+    ) {
+      return { ok: false, reason: m().providerConfirmationChanged }
+    }
+    if (provider !== null) {
+      // Не полагаемся только на доставку хука хостом.
+      const error = Object.values(validateProvider(store, provider, m()))[0]
+      if (error) return { ok: false, reason: error }
+    }
     const context = await orca.host.call('workspace.readContext', {})
     if (!context?.workspaceId) return { ok: false, reason: m().noWorkspace }
+    // Пока читали активный workspace, профиль или провайдер могли отредактировать в другом окне.
+    if (
+      confirmation &&
+      (context.workspaceId !== confirmation.workspaceId ||
+        !store.profiles.includes(profile) ||
+        (provider !== null && !store.providers.includes(provider)))
+    ) {
+      return { ok: false, reason: m().providerConfirmationChanged }
+    }
 
     // agent.launch ne prend ni modèle ni env : le hook ci-dessous applique le profil en attente.
-    pending = { profileId, agentId: profile.agentId, source, at: Date.now() }
+    pending = { profile, provider, source, at: Date.now() }
     let launched: { terminalId: string }
     try {
       launched = await orca.host.call('agent.launch', { workspaceId: context.workspaceId, agent: profile.agentId })
@@ -328,7 +356,7 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
     })
   )
 
-  orca.panels.handle('profile.launch', ({ profileId }) => launchProfile(profileId, 'panel'))
+  orca.panels.handle('profile.launch', (input) => launchProfile(input, 'panel'))
   orca.panels.handle('agents.list', () => listInventory())
   orca.panels.handle('agents.refresh', () => probe())
 
@@ -345,7 +373,7 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
     // Les réglages d'Orca sont relus à chaque relance (synchrone, sans shell) ; une sonde n'est attendue que si aucune n'a abouti.
     const enabled = lastFound ? enabledAgents(lastFound, deps.readSettings()) : (await listInventory()).agents
     if (spec && !enabled.includes(spec.id)) return m().agentDisabled(spec.label)
-    const result = await launchProfile(profile.id, source)
+    const result = await launchProfile({ profileId: profile.id }, source)
     return result.ok ? m().launched(profile.name) : result.reason
   }
 
@@ -371,33 +399,23 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
     // Pas de test sur le workspace : l'identifiant lu par le worker (workspace.readContext) n'a pas le même
     // format que `event.workspaceId` du hook (constaté en direct sur Orca 1.4.259). Seuls comptent l'agent
     // et la fraîcheur : un profil en attente ne s'applique jamais au lancement d'un autre agent.
-    const fromPending =
-      pending && pending.agentId === event.agent && Date.now() - pending.at < PENDING_TTL_MS ? pending : null
-    if (fromPending) pending = null
-
-    // Lu à chaque lancement : le shell des terminaux peut changer dans les réglages d'Orca sans redémarrage.
-    const syntax = deps.launchShell()
-    let profile: Profile | undefined
-    if (fromPending) {
-      profile = store.profiles.find((p) => p.id === fromPending.profileId)
-      if (!profile) {
-        // Le profil choisi dans le panneau a disparu du store : jamais de passage silencieux vers les réglages d'Orca.
-        lastDenyReason = m().profileNotFound
-        orca.log(`deny profile=${fromPending.profileId} reason=missing`)
-        return { deny: lastDenyReason }
-      }
-    } else if (event.agent === 'claude') {
-      profile = findProfileByModel(store.profiles, readFlag(event.command, '--model', dialectFor(syntax)))
-    }
-    if (!profile) return undefined
-    const chosen = profile
+    if (!pending || pending.profile.agentId !== event.agent) return undefined
+    const fromPending = pending
+    pending = null
 
     const deny = (reason: string, why: string) => {
-      // Seul un refus du profil choisi dans le panneau est celui du lancement en cours ; un lancement natif refusé a le sien.
-      if (fromPending) lastDenyReason = reason
-      orca.log(`deny profile=${chosen.id} reason=${why}`)
+      lastDenyReason = reason
+      orca.log(`deny profile=${fromPending.profile.id} reason=${why}`)
       return { deny: reason }
     }
+    // При задержке хука нельзя молча запускать Claude с другим платёжным аккаунтом.
+    // Пока нет идентификатора запроса, такой же параллельный запуск тоже может быть отклонён.
+    const age = Date.now() - fromPending.at
+    if (age < 0 || age >= PENDING_TTL_MS) {
+      return deny(m().launchExpired, 'launch-expired')
+    }
+    const chosen = store.profiles.find((p) => p.id === fromPending.profile.id)
+    if (!chosen) return deny(m().profileNotFound, 'missing')
     const spec = agentById(chosen.agentId)
     if (!spec) return deny(m().agentUnknown, 'agent-unknown')
     // Le store vient d'un stockage non fiable (éditions à la main) : on revérifie ici ce que validateProfile garantit à l'écriture.
@@ -405,10 +423,20 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
     if (chosen.providerId !== null && chosen.model === null) return deny(m().modelRequired, 'model-required')
     const provider = chosen.providerId === null ? null : store.providers.find((p) => p.id === chosen.providerId)
     if (provider === undefined) return deny(m().profileProviderMissing(chosen.name), 'provider-missing')
+    // Хук применяет только тот снимок маршрута, который был проверен перед вызовом agent.launch.
+    if (provider !== fromPending.provider || (provider !== null && chosen !== fromPending.profile)) {
+      return deny(m().providerConfirmationChanged, 'provider-confirmation-changed')
+    }
 
+    if (provider !== null) {
+      // Перепроверяем также старые записи, которые были сохранены до смены политики.
+      const error = Object.values(validateProvider(store, provider, m()))[0]
+      if (error) return deny(error, 'unsafe-provider')
+    }
+    const syntax = deps.launchShell()
     if (provider !== null && !supportsProviders(syntax)) return deny(m().providerShellUnsupported, 'shell-unsupported')
     const applied = applyProfile(event, spec, chosen, provider, m(), syntax)
-    orca.log(`profile=${chosen.id} agent=${chosen.agentId} via=${fromPending?.source ?? 'model-flag'}`)
+    orca.log(`profile=${chosen.id} agent=${chosen.agentId} via=${fromPending.source}`)
     return next({ ...event, ...applied })
   })
 

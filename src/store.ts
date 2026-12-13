@@ -163,14 +163,36 @@ export function validateProfile(store: Store, draft: Profile, m: Messages): Fiel
   return errors
 }
 
+// Базовый URL попадает в команду запуска. Не допускаем там учётные данные,
+// параметры запроса и передачу токена по открытому HTTP за пределы loopback.
+function validEndpoint(value: string): boolean {
+  if (!/^https?:\/\//i.test(value) || /[\\\s?#@\u0000-\u001f]/.test(value)) return false
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' ||
+      (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+  } catch {
+    return false
+  }
+}
+
 export function validateProvider(_store: Store, draft: Provider, m: Messages): FieldErrors {
   const errors: FieldErrors = {}
   if (draft.name.trim() === '') errors.name = m.nameRequired
   const baseUrl = draft.baseUrl.trim()
   if (baseUrl === '') errors.baseUrl = m.baseUrlRequired
   else if (!/^https?:\/\//i.test(baseUrl)) errors.baseUrl = m.baseUrlScheme
+  else if (!validEndpoint(baseUrl)) errors.baseUrl = m.secureEndpoint
   else if (/\/v1\/?$/i.test(baseUrl)) errors.baseUrl = m.baseUrlNoV1
   if (draft.token.trim() === '') errors.token = m.tokenRequired
+  // ollama — документированная локальная заглушка без секрета.
+  else if (draft.token !== 'ollama' && !isEnvReference(draft.token)) errors.token = m.literalToken
+  for (const [key, value] of Object.entries(draft.extraEnv)) {
+    if (/^ANTHROPIC_(BASE_URL|API_KEY|AUTH_TOKEN)$/i.test(key) ||
+        (/(TOKEN|PASSWORD|SECRET|API_KEY)$/i.test(key) && !isEnvReference(value))) {
+      errors.extraEnv = m.reservedEnv
+    }
+  }
   return errors
 }
 

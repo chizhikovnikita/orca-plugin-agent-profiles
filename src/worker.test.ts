@@ -5,7 +5,7 @@ import { MESSAGES } from './copy'
 import type { InventoryDeps } from './inventory'
 import { splitWords } from './launch'
 import { EMPTY_STORE, MAX_FAVORITES, STORE_KEY, type Profile, type Store } from './store'
-import { AGY_CMD, ARGON, CLAUDE_CMD, CODEX_CMD, DEEPSEEK, fakeDeps, HARNESS, LUNA, OLLAMA, OPUS, SAMPLE_STORE } from './test-fixtures'
+import { AGY_CMD, ARGON, CLAUDE_CMD, CODEX_CMD, DEEPSEEK, fakeDeps, HARNESS, LUNA, OLLAMA, OPENROUTER, OPUS, SAMPLE_STORE } from './test-fixtures'
 import { activateWith, favoriteCommandId, favoriteItemId, LOCALE_KEY } from './worker'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -24,6 +24,11 @@ const launch = (command: string, agent = 'claude', workspaceId = 'w1') => ({
 })
 
 const CONTEXT = { workspaceId: 'w1', branch: 'main', displayName: 'w1', terminals: [] }
+
+const approved = (profile: Profile, provider = OLLAMA) => ({
+  profileId: profile.id,
+  confirmation: { providerId: provider.id, name: provider.name, baseUrl: provider.baseUrl, workspaceId: CONTEXT.workspaceId }
+})
 
 type Decision = { kind: string; event: { command: string; env: Record<string, string> } }
 
@@ -136,14 +141,14 @@ test('saves a profile of an agent without model flag as null', async () => {
 test('persists a provider trimmed and refuses to delete one in use', async () => {
   const worker = await mountV2(mockHost({ storage: { [STORE_KEY]: SAMPLE_STORE } }))
   const saved = await worker.request('provider.save', {
-    provider: { id: '', name: ' Local ', baseUrl: ' http://localhost:1234 ', token: ' abc ', extraEnv: {} }
+    provider: { id: '', name: ' Local ', baseUrl: ' http://localhost:1234 ', token: ' $LOCAL_SERVICE_TOKEN ', extraEnv: {} }
   })
   assert.equal(saved.ok, true)
   if (!saved.ok) return
   const created = saved.store.providers.find((p) => p.name === 'Local')
   assert.ok(created)
   assert.equal(created.baseUrl, 'http://localhost:1234')
-  assert.equal(created.token, 'abc')
+  assert.equal(created.token, '$LOCAL_SERVICE_TOKEN')
 
   assert.deepEqual(await worker.request('provider.delete', { providerId: OLLAMA.id }), {
     ok: false,
@@ -209,7 +214,7 @@ test('posts agents.changed only when the enabled agents change', async () => {
 test('does not launch without a focused workspace', async () => {
   const host = mockHost({ storage: { [STORE_KEY]: SAMPLE_STORE }, results: { 'workspace.readContext': null } })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), { ok: false, reason: COPY.noWorkspace })
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), { ok: false, reason: COPY.noWorkspace })
   assert.equal(host.callsOf('agent.launch').length, 0)
   await worker.deactivate()
 })
@@ -220,7 +225,7 @@ test('a launch whose hook never ran reports that routing did not take', async ()
     results: { 'workspace.readContext': CONTEXT, 'agent.launch': { terminalId: 't1' }, 'terminal.focus': { focused: true } }
   })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), {
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
     reason: COPY.routingNotTaken
   })
@@ -236,7 +241,7 @@ test('a launch routed by the hook succeeds and becomes the last profile', async 
   const state: { fired?: Promise<unknown> } = {}
   const host = launchingHost(state, () => worker.hooks.fire('agent.launch.before', launch(CLAUDE_CMD)), { [STORE_KEY]: SAMPLE_STORE })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), { ok: true })
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), { ok: true })
   const decision = (await state.fired) as Decision
   assert.equal(decision.kind, 'continue')
   assert.ok(decision.event.command.includes("'--model' 'deepseek-v4.1-flash:cloud[1m]'"))
@@ -256,7 +261,7 @@ test('routes a Claude profile through its provider', async () => {
   const state: { fired?: Promise<unknown> } = {}
   const host = launchingHost(state, () => worker.hooks.fire('agent.launch.before', launch(CLAUDE_CMD)), { [STORE_KEY]: SAMPLE_STORE })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), { ok: true })
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), { ok: true })
   const decision = (await state.fired) as Decision
   assert.ok(decision.event.command.startsWith("ANTHROPIC_BASE_URL='http://localhost:11434'"))
   assert.equal(decision.event.env.ANTHROPIC_BASE_URL, 'http://localhost:11434')
@@ -330,15 +335,15 @@ test('refuses a profile whose agent the table does not know', async () => {
   await worker.deactivate()
 })
 
-test('a launch refused by the hook reports its reason', async () => {
+test('a provider removed before confirmation cannot launch the agent', async () => {
   const state: { fired?: Promise<unknown> } = {}
   const host = launchingHost(state, () => worker.hooks.fire('agent.launch.before', launch(CLAUDE_CMD)), { [STORE_KEY]: ORPHAN_STORE })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), {
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
     reason: COPY.profileProviderMissing('DeepSeek 4.1 Flash')
   })
-  await state.fired
+  assert.equal(host.callsOf('agent.launch').length, 0)
   assert.equal(worker.posts.filter((p) => p.event === 'store.changed').length, 0)
   assert.equal(host.callsOf('terminal.focus').length, 0)
 
@@ -353,7 +358,7 @@ test('the hook refuses a hand-edited store that puts a provider on a non-Claude 
   const store: Store = { ...SAMPLE_STORE, profiles: [{ ...ARGON, providerId: OLLAMA.id }] }
   const host = launchingHost(state, () => worker.hooks.fire('agent.launch.before', launch(AGY_CMD, 'antigravity')), { [STORE_KEY]: store })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: ARGON.id }), {
+  assert.deepEqual(await worker.request('profile.launch', approved(ARGON)), {
     ok: false,
     reason: COPY.providerClaudeOnly
   })
@@ -368,7 +373,7 @@ test('under cmd, the hook refuses a provider profile and writes a plain profile 
     [STORE_KEY]: SAMPLE_STORE
   })
   const worker = await mountV2(host, { ...deps, launchShell: () => 'cmd' })
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), {
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
     reason: COPY.providerShellUnsupported
   })
@@ -384,7 +389,7 @@ test('under PowerShell, the hook routes a provider profile with $env: assignment
   const { deps } = fakeDeps()
   const host = launchingHost(state, () => worker.hooks.fire('agent.launch.before', launch(CLAUDE_CMD)), { [STORE_KEY]: SAMPLE_STORE })
   const worker = await mountV2(host, { ...deps, launchShell: () => 'powershell' })
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), { ok: true })
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), { ok: true })
   const decision = (await state.fired) as Decision
   assert.ok(decision.event.command.startsWith("$env:ANTHROPIC_BASE_URL='http://localhost:11434'; "), decision.event.command)
   assert.equal(decision.event.env.ANTHROPIC_AUTH_TOKEN, 'ollama')
@@ -396,7 +401,7 @@ test('the hook refuses a hand-edited store that routes a Claude profile without 
   const store: Store = { ...SAMPLE_STORE, profiles: [{ ...DEEPSEEK, model: null }] }
   const host = launchingHost(state, () => worker.hooks.fire('agent.launch.before', launch(CLAUDE_CMD)), { [STORE_KEY]: store })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), {
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
     reason: COPY.modelRequired
   })
@@ -411,7 +416,7 @@ test('a launch stays successful when Orca cannot focus its terminal', async () =
   })
   const worker = await mountV2(host)
   // L'agent tourne déjà : un focus refusé ne transforme pas le lancement en échec.
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), { ok: true })
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), { ok: true })
   await state.fired
   assert.equal((await worker.request('store.get')).lastProfileId, DEEPSEEK.id)
   assert.ok(worker.logs.includes('focus failed terminal=t1 code=unavailable'))
@@ -423,7 +428,7 @@ test('a focus Orca did not take is logged and leaves the launch successful', asy
   // Orca répond false quand une demande de focus plus récente a gagné ou que la fenêtre n'a pas suivi.
   const host = launchingHost(state, () => worker.hooks.fire('agent.launch.before', launch(CLAUDE_CMD)), { [STORE_KEY]: SAMPLE_STORE }, { focused: false })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), { ok: true })
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), { ok: true })
   await state.fired
   assert.ok(worker.logs.includes('focus not taken terminal=t1'))
   await worker.deactivate()
@@ -436,7 +441,7 @@ test('a pending profile is consumed whatever the workspace id format of the hook
     [STORE_KEY]: SAMPLE_STORE
   })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), { ok: true })
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), { ok: true })
   const decision = (await state.fired) as Decision
   assert.equal(decision.kind, 'continue')
   assert.ok(decision.event.command.includes("'--model' 'deepseek-v4.1-flash:cloud[1m]'"))
@@ -461,7 +466,7 @@ test('a pending profile deleted before the hook ran refuses the launch', async (
     }
   })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), {
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
     reason: COPY.profileNotFound
   })
@@ -471,7 +476,7 @@ test('a pending profile deleted before the hook ran refuses the launch', async (
   await worker.deactivate()
 })
 
-test('a pending entry older than 15 s is ignored by the hook', async () => {
+test('a late launch is denied instead of falling back to the default account', async () => {
   const realNow = Date.now
   const state: { fired?: Promise<unknown> } = {}
   const host = mockHost({
@@ -489,24 +494,22 @@ test('a pending entry older than 15 s is ignored by the hook', async () => {
   })
   const worker = await mountV2(host)
   try {
-    const result = await worker.request('profile.launch', { profileId: QWEN.id })
-    const decision = (await state.fired) as Decision
-    // Le profil Qwen en attente est périmé : seul le flag --model du lancement (DeepSeek) route.
-    assert.equal(decision.kind, 'continue')
-    assert.ok(decision.event.command.includes("'--model' 'deepseek-v4.1-flash:cloud[1m]'"))
-    assert.deepEqual(worker.logs.filter((line) => line.startsWith('profile=')), ['profile=deepseek-flash agent=claude via=model-flag'])
-    // Le profil du panneau n'a pas été appliqué : la réponse le dit.
-    assert.deepEqual(result, { ok: false, reason: COPY.routingNotTaken })
+    const result = await worker.request('profile.launch', approved(QWEN, OPENROUTER))
+    assert.deepEqual(await state.fired, { kind: 'deny', reason: COPY.launchExpired })
+    assert.deepEqual(worker.logs.filter((line) => line.startsWith('profile=')), [])
+    assert.deepEqual(result, { ok: false, reason: COPY.launchExpired })
+    const native = launch(CLAUDE_CMD)
+    assert.deepEqual(await worker.hooks.fire('agent.launch.before', native), { kind: 'continue', event: native })
   } finally {
     Date.now = realNow
   }
   await worker.deactivate()
 })
 
-test('a pending entry older than 15 s leaves a native launch untouched', async () => {
+test('a pending entry older than 15 s leaves another agent untouched', async () => {
   const realNow = Date.now
   const state: { fired?: Promise<unknown> } = {}
-  const native = launch(CLAUDE_CMD)
+  const native = launch(CODEX_CMD, 'codex')
   const host = mockHost({
     storage: { [STORE_KEY]: SAMPLE_STORE },
     results: {
@@ -521,7 +524,7 @@ test('a pending entry older than 15 s leaves a native launch untouched', async (
   })
   const worker = await mountV2(host)
   try {
-    await worker.request('profile.launch', { profileId: DEEPSEEK.id })
+    await worker.request('profile.launch', approved(DEEPSEEK))
     assert.deepEqual(await state.fired, { kind: 'continue', event: native })
   } finally {
     Date.now = realNow
@@ -532,7 +535,7 @@ test('a pending entry older than 15 s leaves a native launch untouched', async (
 test('an agent.launch that throws after the hook denied reports the deny reason and leaves no pending entry', async () => {
   const state: { fired?: Promise<unknown> } = {}
   const host = mockHost({
-    storage: { [STORE_KEY]: ORPHAN_STORE },
+    storage: { [STORE_KEY]: { ...SAMPLE_STORE, profiles: [{ ...DEEPSEEK, model: null }] } },
     results: {
       'workspace.readContext': CONTEXT,
       // Orca lève une erreur quand le hook refuse.
@@ -544,9 +547,9 @@ test('an agent.launch that throws after the hook denied reports the deny reason 
     }
   })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), {
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
-    reason: COPY.profileProviderMissing('DeepSeek 4.1 Flash')
+    reason: COPY.modelRequired
   })
   assert.equal(((await state.fired) as { kind: string }).kind, 'deny')
   // Aucune entrée en attente : un lancement natif ultérieur passe tel quel.
@@ -591,21 +594,11 @@ test('two launches in a row each apply their own profile', async () => {
   await worker.deactivate()
 })
 
-test('the model-flag fallback only routes Claude profiles with a provider', async () => {
+test('a native launch leaves a matching provider model untouched', async () => {
   const worker = await mountV2(mockHost({ storage: { [STORE_KEY]: SAMPLE_STORE } }))
-  const routed = await worker.hooks.fire('agent.launch.before', launch(CLI))
-  assert.equal(routed.kind, 'continue')
-  if (routed.kind !== 'continue') return
-  assert.ok(routed.event.command.includes("'--model' 'deepseek-v4.1-flash:cloud[1m]'"))
-  assert.equal(routed.event.env.ANTHROPIC_BASE_URL, 'http://localhost:11434')
-  assert.ok(worker.logs.includes('profile=deepseek-flash agent=claude via=model-flag'))
-  for (const line of worker.logs) {
-    assert.ok(!line.includes('localhost:11434'), line)
-    assert.ok(!line.includes('Reponds'), line)
-  }
-
-  const agy = launch("agy '--model' 'gemini-4-argon'", 'antigravity')
-  assert.deepEqual(await worker.hooks.fire('agent.launch.before', agy), { kind: 'continue', event: agy })
+  const native = launch(CLI)
+  assert.deepEqual(await worker.hooks.fire('agent.launch.before', native), { kind: 'continue', event: native })
+  assert.deepEqual(worker.logs.filter((line) => line.startsWith('profile=')), [])
   await worker.deactivate()
 })
 
@@ -618,10 +611,48 @@ test('leaves native launches and other agents untouched', async () => {
   await worker.deactivate()
 })
 
-test('refuses a profile whose provider is gone', async () => {
-  const worker = await mountV2(mockHost({ storage: { [STORE_KEY]: ORPHAN_STORE } }))
-  const decision = await worker.hooks.fire('agent.launch.before', launch(CLI))
-  assert.deepEqual(decision, { kind: 'deny', reason: COPY.profileProviderMissing('DeepSeek 4.1 Flash') })
+test('requires a current provider confirmation from the panel', async () => {
+  const host = mockHost({ storage: { [STORE_KEY]: SAMPLE_STORE }, results: { 'workspace.readContext': CONTEXT } })
+  const worker = await mountV2(host)
+  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), {
+    ok: false, reason: COPY.providerConfirmationRequired
+  })
+  for (const confirmation of [
+    approved(DEEPSEEK, OPENROUTER).confirmation,
+    { ...approved(DEEPSEEK).confirmation, baseUrl: 'https://old.example.test' },
+    { ...approved(DEEPSEEK).confirmation, workspaceId: 'w2' }
+  ]) {
+    assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id, confirmation }), {
+      ok: false, reason: COPY.providerConfirmationChanged
+    })
+  }
+  assert.equal(host.callsOf('agent.launch').length, 0)
+  await worker.deactivate()
+})
+
+test('a provider changed after agent.launch starts is refused by the hook', async () => {
+  const state: { fired?: Promise<unknown> } = {}
+  const host = launchingHost(state, async () => {
+    const saved = await worker.request('provider.save', { provider: { ...OLLAMA, baseUrl: 'https://updated.example.test' } })
+    assert.equal(saved.ok, true)
+    return worker.hooks.fire('agent.launch.before', launch(CLAUDE_CMD))
+  }, { [STORE_KEY]: SAMPLE_STORE })
+  const worker = await mountV2(host)
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
+    ok: false,
+    reason: COPY.providerConfirmationChanged
+  })
+  assert.deepEqual(await state.fired, { kind: 'deny', reason: COPY.providerConfirmationChanged })
+  assert.equal(host.callsOf('terminal.focus').length, 0)
+  await worker.deactivate()
+})
+
+test('provider favorites and relaunch require confirmation instead of launching directly', async () => {
+  const host = mockHost({ storage: { [STORE_KEY]: { ...SAMPLE_STORE, lastProfileId: DEEPSEEK.id, favoriteIds: [DEEPSEEK.id] } } })
+  const worker = await mountV2(host)
+  assert.equal(await worker.command('agentProfiles.favorite1'), COPY.providerConfirmationRequired)
+  assert.equal(await worker.command('agentProfiles.relaunchLast'), COPY.providerConfirmationRequired)
+  assert.equal(host.callsOf('agent.launch').length, 0)
   await worker.deactivate()
 })
 
@@ -699,7 +730,7 @@ test('an older, slower probe never overwrites a newer refresh', async () => {
   await worker.deactivate()
 })
 
-test('a Claude launch denied during a codex panel launch does not fail the codex launch', async () => {
+test('a native Claude launch stays untouched during a Codex panel launch', async () => {
   const fired: Promise<unknown>[] = []
   const host = mockHost({
     storage: { [STORE_KEY]: ORPHAN_STORE },
@@ -719,8 +750,7 @@ test('a Claude launch denied during a codex panel launch does not fail the codex
   const [codexDecision, claudeDecision] = (await Promise.all(fired)) as { kind: string; event?: { command: string } }[]
   assert.equal(codexDecision!.kind, 'continue')
   assert.ok(words(codexDecision!.event!.command).includes('gpt-6-luna'))
-  // Le refus du lancement Claude natif reste le sien.
-  assert.equal(claudeDecision!.kind, 'deny')
+  assert.deepEqual(claudeDecision, { kind: 'continue', event: launch(CLI) })
   assert.deepEqual(result, { ok: true })
   assert.equal(host.callsOf('terminal.focus').length, 1)
   assert.equal((await worker.request('store.get')).lastProfileId, LUNA.id)
@@ -734,7 +764,7 @@ test('a panel profile the hook never saw does not leak into a later native launc
     results: {
       'workspace.readContext': CONTEXT,
       'agent.launch': async () => {
-        // Le hook du lancement codex ne passe pas ; un lancement Claude natif est refusé pendant ce temps.
+        // Le hook du lancement codex ne passe pas ; seul un lancement Claude natif arrive.
         fired.push(worker.hooks.fire('agent.launch.before', launch(CLI)))
         await pause()
         return { terminalId: 't1' }
@@ -796,22 +826,22 @@ test('the worker speaks English until a panel announces a language', async () =>
   await worker.deactivate()
 })
 
-test('after an English panel, relaunch, validations and hook refusals answer in English', async () => {
+test('after an English panel, relaunch and validation refusals answer in English', async () => {
   const host = mockHost({
-    storage: { [STORE_KEY]: ORPHAN_STORE },
+    storage: { [STORE_KEY]: SAMPLE_STORE },
     results: { 'workspace.readContext': null }
   })
   const worker = await mountV2(host, fakeDeps().deps, 'en-US')
   assert.equal(await worker.command('agentProfiles.relaunchLast'), 'No profile launched yet.')
-  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), {
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
     reason: 'Open a workspace to launch a profile.'
   })
   const invalid = await worker.request('provider.save', { provider: { ...OLLAMA, id: 'x', baseUrl: 'localhost' } })
   assert.deepEqual(invalid, { ok: false, errors: { baseUrl: 'The URL must start with http:// or https://.' } })
-  assert.deepEqual(await worker.hooks.fire('agent.launch.before', launch(CLI)), {
-    kind: 'deny',
-    reason: '"DeepSeek 4.1 Flash": provider not found.'
+  assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), {
+    ok: false,
+    reason: 'Open the Agents panel and confirm the provider to launch this profile.'
   })
   await worker.deactivate()
 })
@@ -1058,5 +1088,15 @@ test('a slot Orca refused once is sent again on the next sync', async () => {
   await pause()
   const accepted = (host.callsOf('statusBar.update') as StatusUpdate[]).filter((u) => u.id === 'favorite-1' && u.text === 'Opus')
   assert.equal(accepted.length, 2, 'refused once, then sent again')
+  await worker.deactivate()
+})
+
+test('legacy literal tokens stop the request before agent.launch', async () => {
+  const legacy = { ...OLLAMA, token: 'test-value' }
+  const store = { ...SAMPLE_STORE, providers: [legacy, OPENROUTER] }
+  const host = mockHost({ storage: { [STORE_KEY]: store }, results: { 'workspace.readContext': CONTEXT } })
+  const worker = await mountV2(host)
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK, legacy)), { ok: false, reason: COPY.literalToken })
+  assert.equal(host.callsOf('agent.launch').length, 0)
   await worker.deactivate()
 })

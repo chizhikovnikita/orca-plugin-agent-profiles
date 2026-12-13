@@ -170,3 +170,13 @@ test('validations speak the language they are given, and only that one', () => {
   assert.deepEqual(removeProviderIn(SAMPLE_STORE, 'ollama', MESSAGES.en), { error: 'Still used by: DeepSeek 4.1 Flash.' })
   assert.deepEqual(parseEnvLinesIn('A=1\nNOEQUALS', MESSAGES.en), { error: 'Line 2: expected NAME=value.' })
 })
+
+test('provider endpoints and storage avoid credentials in commands and literal tokens', () => {
+  const base = { ...SAMPLE_STORE.providers[0]!, token: '$LOCAL_TOKEN' }
+  for (const baseUrl of ['http://example.test', 'https://user@example.test', 'https://example.test/?x=1', 'https://example.test/#x']) {
+    assert.equal(validateProvider(SAMPLE_STORE, { ...base, baseUrl }).baseUrl, COPY.secureEndpoint)
+  }
+  assert.deepEqual(validateProvider(SAMPLE_STORE, { ...base, baseUrl: 'http://[::1]:11434' }), {})
+  assert.equal(validateProvider(SAMPLE_STORE, { ...base, token: 'test-value' }).token, COPY.literalToken)
+  assert.equal(validateProvider(SAMPLE_STORE, { ...base, extraEnv: { anthropic_api_key: '$OTHER' } }).extraEnv, COPY.reservedEnv)
+})

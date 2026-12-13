@@ -1,7 +1,7 @@
 // Logique pure du routage : lecture et réécriture de la ligne de commande, environnement du profil.
 import type { AgentSpec, FlagGrammar } from './agents'
 import type { Messages } from './copy'
-import { isEnvReference, sameModel, type Profile, type Provider } from './store'
+import { isEnvReference, type Profile, type Provider } from './store'
 
 /**
  * Variables par lesquelles Claude Code choisit un modèle (session, paliers, sous-agents).
@@ -209,15 +209,6 @@ export function rewriteForProfile(
   return insertArgs(result, settings.extraArgs, new Set(spec.repeatableFlags), dialect)
 }
 
-/** Repli du hook : seuls les profils Claude à fournisseur se reconnaissent à leur modèle. */
-export function findProfileByModel(profiles: readonly Profile[], model: string | undefined): Profile | undefined {
-  if (!model) return undefined
-  return profiles.find(
-    (profile) =>
-      profile.agentId === 'claude' && profile.providerId !== null && profile.model !== null && sameModel(profile.model, model)
-  )
-}
-
 /**
  * Une valeur `$NOM` devient une affectation en tête de commande, développée par le shell du
  * terminal (qui lit ~/.zshenv) : le worker d'Orca, lancé depuis le Dock, n'a pas ces variables
@@ -324,7 +315,8 @@ export function applyProfile(
   assign('ANTHROPIC_AUTH_TOKEN', provider.token)
   env.ANTHROPIC_API_KEY = ''
   for (const [name, value] of Object.entries(provider.extraEnv)) {
-    if (VARIABLE_NAME.test(name)) assign(name, value)
+    // URL берётся из подтверждённого провайдера. Дополнительные переменные не меняют её.
+    if (VARIABLE_NAME.test(name) && name.toUpperCase() !== 'ANTHROPIC_BASE_URL') assign(name, value)
   }
   if (profile.model !== null) {
     for (const name of MODEL_TIER_VARS) if (!Object.hasOwn(env, name)) env[name] = profile.model

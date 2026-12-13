@@ -5,7 +5,6 @@ import {
   applyProfile,
   dialectFor,
   displayArg,
-  findProfileByModel,
   insertArgs,
   launchShellSyntax,
   readFlag,
@@ -17,7 +16,7 @@ import {
 } from './launch'
 import { agentById } from './agents'
 import { MESSAGES } from './copy'
-import { AGY_CMD, CLAUDE_CMD, CODEX_CMD, DEEPSEEK, OLLAMA, OPENROUTER, OPUS, SAMPLE_STORE } from './test-fixtures'
+import { AGY_CMD, CLAUDE_CMD, CODEX_CMD, DEEPSEEK, OLLAMA, OPENROUTER, OPUS } from './test-fixtures'
 
 const CLI = "claude '--dangerously-skip-permissions' '--model' 'deepseek-v4.1-flash:cloud[1m]' 'Reponds uniquement: OK-SPIKE'"
 
@@ -250,11 +249,14 @@ test('routes a Claude profile through its provider and keeps the effort Orca cho
   assert.equal(readFlag(routed.command, '--effort'), 'medium')
 })
 
-test('the model-flag fallback only finds Claude profiles with a provider', () => {
-  const profiles = SAMPLE_STORE.profiles
-  assert.equal(findProfileByModel(profiles, 'deepseek-v4.1-flash:cloud')?.id, 'deepseek-flash')
-  assert.equal(findProfileByModel(profiles, 'opus'), undefined)
-  assert.equal(findProfileByModel(profiles, 'gemini-4-argon'), undefined)
+test('extra environment variables cannot change the confirmed provider URL', () => {
+  const provider = { ...OLLAMA, extraEnv: { ANTHROPIC_BASE_URL: '$OTHER_URL', anthropic_base_url: 'https://other.example.test' } }
+  for (const syntax of ['posix', 'powershell'] as const) {
+    const routed = applyProfile({ command: 'claude', env: {} }, spec('claude'), DEEPSEEK, provider, MESSAGES.fr, syntax)
+    assert.equal(routed.env.ANTHROPIC_BASE_URL, OLLAMA.baseUrl)
+    assert.equal(routed.env.anthropic_base_url, undefined)
+    assert.ok(!routed.command.includes('OTHER_URL'))
+  }
 })
 
 test('rewrites the Claude command Orca prepares, without duplicating model or effort', () => {

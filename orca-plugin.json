@@ -5,7 +5,7 @@
   "version": "2.0.9",
   "description": "Launch Orca's agents with saved profiles: model, effort, extra arguments and, for Claude, a provider such as Ollama or OpenRouter.",
   "author": { "name": "Romain Ecarnot", "url": "https://github.com/eRom" },
-  "repository": "https://github.com/eRom/orca-plugin-agent-profiles",
+  "repository": "https://github.com/chizhikovnikita/orca-plugin-agent-profiles",
   "license": "MIT",
   "icon": "media/icon.png",
   "cover": {
