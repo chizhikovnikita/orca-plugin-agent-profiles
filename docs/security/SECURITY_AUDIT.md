@@ -1,8 +1,19 @@
 # Agent Profiles — отчёт о безопасности
 
-13 декабря 2026 года. Репозиторий [chizhikovnikita/orca-plugin-agent-profiles](https://github.com/chizhikovnikita/orca-plugin-agent-profiles/tree/0df49c0a733c7f05ccc513fc73cbbf02db86e7f8), версия 2.0.9. Проверен `main` на `0df49c0a733c7f05ccc513fc73cbbf02db86e7f8`. До правок дерево было чистым. [Оригинал eRom/orca-plugin-agent-profiles](https://github.com/eRom/orca-plugin-agent-profiles/tree/0df49c0a733c7f05ccc513fc73cbbf02db86e7f8) имел тот же SHA, расхождение истории 0/0. Локальные изменения хранятся на `audit/hardening`. Удалённая ветка не менялась.
+13 декабря 2026 года. Репозиторий [chizhikovnikita/orca-plugin-agent-profiles](https://github.com/chizhikovnikita/orca-plugin-agent-profiles/tree/0df49c0a733c7f05ccc513fc73cbbf02db86e7f8), версия 2.0.9. Проверен `main` на `0df49c0a733c7f05ccc513fc73cbbf02db86e7f8`. До правок дерево было чистым. [Оригинал eRom/orca-plugin-agent-profiles](https://github.com/eRom/orca-plugin-agent-profiles/tree/0df49c0a733c7f05ccc513fc73cbbf02db86e7f8) имел тот же SHA, расхождение истории 0/0. Исправления находятся в ветке `audit/hardening`. Исходная ветка main сохранена.
 
 **Решение о допуске** — только проверка в изоляции. Исходные файлы после исправлений привязаны к [SHA256SUMS](SHA256SUMS). Для рабочего компьютера остаётся обязательной проверка поведения в [тестовом профиле](SECURE_INSTALLATION.md).
+
+## Проверенная ревизия
+
+Исправления и первоначальные отчёты зафиксированы в [`19e9d2c8ab78779d1ef066984f5aea0540ba070a`](https://github.com/chizhikovnikita/orca-plugin-agent-profiles/commit/19e9d2c8ab78779d1ef066984f5aea0540ba070a). В [сводном отчёте](ORCA_PLUGINS_SECURITY_AUDIT.md) приведены результаты всех шести форков. Для проверки конкретной ревизии используйте [инструкцию по установке](SECURE_INSTALLATION.md).
+
+Историю проверили Gitleaks с учётом разобранных совпадений. Копию восстановили из Git-bundle и проверили через `git fsck`. Контрольные суммы совпали для всех файлов поставки (101). Скрипт контроля отклонил все синтетические подмены (3 из 3). Значения ниже относятся к указанному коммиту. При изменении README меняется и список сумм.
+
+| Документ на проверенной ревизии | SHA-256 |
+|---|---|
+| [SHA256SUMS](https://github.com/chizhikovnikita/orca-plugin-agent-profiles/blob/19e9d2c8ab78779d1ef066984f5aea0540ba070a/docs/security/SHA256SUMS) | `e5e0c81d55ab4beaa2c141f6199a8d9f59c1013b771a2f8c4365e958ec314003` |
+| [CycloneDX](https://github.com/chizhikovnikita/orca-plugin-agent-profiles/blob/19e9d2c8ab78779d1ef066984f5aea0540ba070a/docs/security/sbom/bom.cdx.json) | `930bf5c907819e396c8d797514e83e54d075da88edc9df3d963cc9ab916c64cb` |
 
 ## Область и метод
 
