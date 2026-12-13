@@ -1,6 +1,6 @@
 # Agent Profiles — отчёт о безопасности
 
-13 декабря 2026 года. Репозиторий [chizhikovnikita/orca-plugin-agent-profiles](https://github.com/chizhikovnikita/orca-plugin-agent-profiles/tree/0df49c0a733c7f05ccc513fc73cbbf02db86e7f8), версия 2.0.9. Проверен `main` на `0df49c0a733c7f05ccc513fc73cbbf02db86e7f8`. До правок дерево было чистым. [Оригинал eRom/orca-plugin-agent-profiles](https://github.com/eRom/orca-plugin-agent-profiles/tree/0df49c0a733c7f05ccc513fc73cbbf02db86e7f8) имел тот же SHA, расхождение истории 0/0. Исправления находятся в ветке `audit/hardening`. Исходная ветка main сохранена.
+13 декабря 2026 года. Репозиторий [chizhikovnikita/orca-plugin-agent-profiles](https://github.com/chizhikovnikita/orca-plugin-agent-profiles/tree/0df49c0a733c7f05ccc513fc73cbbf02db86e7f8), версия 2.0.9. Проверен `main` на `0df49c0a733c7f05ccc513fc73cbbf02db86e7f8`. До правок дерево было чистым. [Оригинал eRom/orca-plugin-agent-profiles](https://github.com/eRom/orca-plugin-agent-profiles/tree/0df49c0a733c7f05ccc513fc73cbbf02db86e7f8) имел тот же SHA, расхождение истории 0/0. Исправления и отчёты включены в `main`. Временная ветка аудита удалена после слияния. Для получения проверенной ревизии с GitHub или из архива см. [инструкцию по установке](SECURE_INSTALLATION.md).
 
 **Решение о допуске** — только проверка в изоляции. Исходные файлы после исправлений привязаны к [SHA256SUMS](SHA256SUMS). Для рабочего компьютера остаётся обязательной проверка поведения в [тестовом профиле](SECURE_INSTALLATION.md).
 
