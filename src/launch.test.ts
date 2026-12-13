@@ -134,6 +134,21 @@ test('the shell failure text of a missing $NAME follows the language of the mess
   assert.ok(!routed.command.includes('absente du shell'))
 })
 
+test('switching message language changes only the missing-variable diagnostic in a routed command', () => {
+  const provider = { ...OPENROUTER, token: '$FIXTURE', extraEnv: {} }
+  const profile = { ...DEEPSEEK, extraArgs: ['--note', 'two words'] }
+  const event = { command: CLAUDE_CMD, env: {} }
+  for (const syntax of ['posix', 'powershell'] as const) {
+    const ru = applyProfile(event, spec('claude'), profile, provider, MESSAGES.ru, syntax)
+    const en = applyProfile(event, spec('claude'), profile, provider, MESSAGES.en, syntax)
+    const key = syntax === 'posix' ? 'envMissing' : 'envMissingWindows'
+    const english = syntax === 'posix' ? MESSAGES.en[key] : MESSAGES.en[key].replace(/'/g, "''")
+    assert.ok(ru.command.includes(MESSAGES.ru[key]))
+    assert.equal(ru.command.replace(MESSAGES.ru[key], english), en.command)
+    assert.deepEqual(ru.env, en.env)
+  }
+})
+
 test('under PowerShell, routing and $NAME references use PowerShell syntax', () => {
   const provider = { ...OPENROUTER, baseUrl: "https://host/it's", extraEnv: { HTTP_PROXY: '$MY_PROXY', LOG_LEVEL: 'debug' } }
   const routed = applyProfile({ command: CLAUDE_CMD, env: {} }, spec('claude'), DEEPSEEK, provider, MESSAGES.fr, 'powershell')

@@ -1,0 +1,7 @@
+# Agent Profiles contributor instructions
+
+- Keep changes within this plugin. Reuse the typed dictionaries in `src/copy.ts` for runtime copy. Maintain Russian, English and French key parity. Use the glossary in [LOCALIZATION.md](LOCALIZATION.md) and [LOCALIZATION.en.md](LOCALIZATION.en.md). Update both guides and both READMEs when changing language behavior.
+- Keep the explicit `interfaceLanguage` preference independent of the derived `ui.locale` cache and of stored profiles. Keep language controls available in open forms and pending launch confirmations. Changing language must preserve drafts, selected values, field errors and pending confirmation data.
+- Preserve stored identifiers, user-supplied names and values, command IDs, CLI flags and arguments, capabilities, and provider confirmation, credential and launch hook semantics. Localize plugin-authored feedback at display time. Preserve raw host diagnostics. Review the shell constraints on the missing-variable strings.
+- Run `node --test scripts/test-pure.mjs` and `git diff --check`. Use fixtures with fake profiles and providers. Run Orca’s full plugin tests, development loading and checks only in an isolated test profile in a VM, as described in [SECURE_INSTALLATION.md](docs/security/SECURE_INSTALLATION.md).
+- Preserve historical audits, licenses and asset provenance verbatim. Refresh security checksums and SBOM only after independent review of the modified inputs. Follow [SECURE_MAINTENANCE.md](docs/security/SECURE_MAINTENANCE.md) for release verification.

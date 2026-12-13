@@ -1,7 +1,7 @@
 // Formulaire d'un profil : il s'ouvre à la place de la liste et parle au worker par profile.save / profile.delete.
 import { atom, Button, Callout, Field, Heading, Input, plugin, read, Row, Select, set, Stack, Textarea, update } from 'orca'
 import { agentById } from './agents'
-import type { Messages } from './copy'
+import { effortLabel, formatFeedback, type Feedback, type Messages } from './copy'
 import { copy } from './panel-copy'
 import { displayArg, splitWords } from './launch'
 import { newId, type FieldErrors, type Profile, type Store } from './store'
@@ -30,7 +30,7 @@ type Draft = {
   extraArgs: string
 }
 
-type FormState = { draft: Draft; isNew: boolean; errors: FieldErrors; formError: string | null; busy: boolean }
+type FormState = { draft: Draft; isNew: boolean; errors: FieldErrors<Feedback>; formError: Feedback | null; busy: boolean }
 
 /** Formulaire ouvert, ou null quand la liste est affichée. */
 export const profileForm = atom<FormState | null>(null)
@@ -136,18 +136,20 @@ function avatarOptions(files: string[], chosen: string, m: Messages) {
   return [{ value: NO_AVATAR, label: m.avatarNone }, ...names.map((file) => ({ value: file, label: avatarLabel(file, m) }))]
 }
 
-const effortLabel = (value: string, m: Messages): string => (m.efforts as Record<string, string>)[value] ?? value
-
 export function renderProfileForm(current: Store, files: string[], onStore: (next: Store) => void) {
   const m = copy()
   const state = read(profileForm)
   if (!state) return null
   const { draft, errors, formError, busy, isNew } = state
+  const fieldError = (key: keyof typeof errors) => {
+    const error = errors[key]
+    return error === undefined ? undefined : formatFeedback(error, m)
+  }
   const spec = agentById(draft.agentId)
   return (
     <Stack gap="md">
       <Heading level={3}>{isNew ? m.newProfileFor(spec?.label ?? draft.agentId) : m.editProfileTitle}</Heading>
-      <Field label={m.fieldName} error={errors.name}>
+      <Field label={m.fieldName} error={fieldError('name')}>
         <Input label={m.fieldName} labelHidden value={draft.name} invalid={!!errors.name} onChange={(name) => patch({ name })} />
       </Field>
       <Field label={m.fieldAvatar}>
@@ -160,12 +162,12 @@ export function renderProfileForm(current: Store, files: string[], onStore: (nex
         />
       </Field>
       {spec?.model ? (
-        <Field label={m.fieldModel} error={errors.model}>
+        <Field label={m.fieldModel} error={fieldError('model')}>
           <Input label={m.fieldModel} labelHidden value={draft.model} invalid={!!errors.model} onChange={(model) => patch({ model })} />
         </Field>
       ) : null}
       {spec?.effort ? (
-        <Field label={m.fieldEffort} error={errors.effort}>
+        <Field label={m.fieldEffort} error={fieldError('effort')}>
           <Select
             label={m.fieldEffort}
             labelHidden
@@ -179,7 +181,7 @@ export function renderProfileForm(current: Store, files: string[], onStore: (nex
         </Field>
       ) : null}
       {spec?.supportsProvider ? (
-        <Field label={m.fieldProvider} error={errors.providerId}>
+        <Field label={m.fieldProvider} error={fieldError('providerId')}>
           <Select
             label={m.fieldProvider}
             labelHidden
@@ -202,8 +204,8 @@ export function renderProfileForm(current: Store, files: string[], onStore: (nex
           onChange={(extraArgs) => patch({ extraArgs })}
         />
       </Field>
-      {errors.agentId ? <Callout tone="danger">{errors.agentId}</Callout> : null}
-      {formError === null ? null : <Callout tone="danger">{formError}</Callout>}
+      {errors.agentId ? <Callout tone="danger">{fieldError('agentId')}</Callout> : null}
+      {formError === null ? null : <Callout tone="danger">{formatFeedback(formError, m)}</Callout>}
       <Row justify="between" align="center">
         <Row gap="xs">
           <Button disabled={busy} onPress={() => save(onStore)}>

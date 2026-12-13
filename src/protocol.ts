@@ -1,10 +1,11 @@
 // Contrat panneau <-> worker, déclaré une fois par fusion de déclarations sur `orca` (gabarit worker-panel d'Orca).
+import type { Feedback, InterfaceLanguage, LanguageState } from './copy'
 import type { Inventory } from './inventory'
 import type { FieldErrors, Profile, Provider, Store } from './store'
 
-export type SaveResult = { ok: true; store: Store } | { ok: false; errors: FieldErrors }
-export type DeleteResult = { ok: true; store: Store } | { ok: false; error: string }
-export type LaunchResult = { ok: true } | { ok: false; reason: string }
+export type SaveResult = { ok: true; store: Store } | { ok: false; errors: FieldErrors<Feedback> }
+export type DeleteResult = { ok: true; store: Store } | { ok: false; error: Feedback }
+export type LaunchResult = { ok: true } | { ok: false; reason: Feedback }
 export type LaunchInput = {
   profileId: string
   confirmation?: { providerId: string; name: string; baseUrl: string; workspaceId: string }
@@ -12,8 +13,9 @@ export type LaunchInput = {
 
 declare module 'orca' {
   interface PluginRequests {
-    /** Langue d'affichage du panneau (BCP-47) : le worker la retient et la persiste pour ses propres messages. */
-    'locale.set': { input: { locale: string }; output: { ok: true } }
+    /** Host locale announcement for French compatibility and the initial Russian default. */
+    'locale.set': { input: { locale: string }; output: LanguageState }
+    'interfaceLanguage.set': { input: { interfaceLanguage: InterfaceLanguage }; output: LanguageState }
     'store.get': { output: Store }
     'profile.save': { input: { profile: Profile }; output: SaveResult }
     'profile.delete': { input: { profileId: string }; output: DeleteResult }
@@ -28,6 +30,7 @@ declare module 'orca' {
     'avatars.list': { output: { files: string[] } }
   }
   interface PluginPanelEvents {
+    'language.changed': LanguageState
     'store.changed': Store
     'agents.changed': Inventory
   }

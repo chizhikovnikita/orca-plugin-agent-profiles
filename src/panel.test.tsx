@@ -1,6 +1,6 @@
 // Le panneau Agents tourne ici avec le vrai runtime d'Orca ; le worker est remplacé par des réponses simulées.
 import { assert, mockHost, mount, test } from 'orca/testing'
-import { MESSAGES } from './copy'
+import { automaticLocale, MESSAGES, notice, type InterfaceLanguage } from './copy'
 import type { Inventory } from './inventory'
 import * as panel from './panel'
 import type { DeleteResult, LaunchInput, LaunchResult, SaveResult } from './protocol'
@@ -32,6 +32,7 @@ type Setup = {
   theme?: 'light' | 'dark'
   /** Langue d'Orca, BCP-47 ; français par défaut ici, la plupart des assertions historiques étant en français. */
   locale?: string
+  interfaceLanguage?: InterfaceLanguage
 }
 
 async function open(setup: Setup = {}) {
@@ -40,6 +41,10 @@ async function open(setup: Setup = {}) {
   const launchInputs: LaunchInput[] = []
   const refreshes: number[] = []
   const announcedLocales: string[] = []
+  const languageChanges: InterfaceLanguage[] = []
+  let interfaceLanguage = setup.interfaceLanguage ?? null
+  const hostLocale = setup.locale ?? 'fr-FR'
+  const language = () => ({ interfaceLanguage, locale: interfaceLanguage ?? automaticLocale(hostLocale) })
   const profileSaves: Profile[] = []
   const providerSaves: Provider[] = []
   const favorites: { profileId: string; favorite: boolean }[] = []
@@ -57,7 +62,12 @@ async function open(setup: Setup = {}) {
     requests: {
       'locale.set': track('locale.set', (input: { locale: string }) => {
         announcedLocales.push(input.locale)
-        return { ok: true as const }
+        return language()
+      }),
+      'interfaceLanguage.set': track('interfaceLanguage.set', (input: { interfaceLanguage: InterfaceLanguage }) => {
+        languageChanges.push(input.interfaceLanguage)
+        interfaceLanguage = input.interfaceLanguage
+        return language()
       }),
       'store.get': track('store.get', setup.storeGet ?? (() => store)),
       'agents.list': track('agents.list', setup.agentsList ?? (() => inventory)),
@@ -88,8 +98,8 @@ async function open(setup: Setup = {}) {
     },
     results: { 'workspace.readContext': () => state.context }
   })
-  const view = await mount(panel, { host, persisted: setup.persisted, theme: setup.theme, locale: setup.locale ?? 'fr-FR' })
-  return { view, state, launches, launchInputs, refreshes, announcedLocales, requestOrder, profileSaves, providerSaves, favorites }
+  const view = await mount(panel, { host, persisted: setup.persisted, theme: setup.theme, locale: hostLocale })
+  return { view, state, launches, launchInputs, refreshes, announcedLocales, languageChanges, requestOrder, profileSaves, providerSaves, favorites }
 }
 
 type View = Awaited<ReturnType<typeof open>>['view']
@@ -144,11 +154,11 @@ test('sorts the profiles of a group by name, ignoring case and accents, numbers 
 
 test('lists each profile under its agent with model, effort and provider', async () => {
   const { view } = await open()
-  assert.notEqual(view.find({ text: /^opus · medium$/ }), null)
+  assert.notEqual(view.find({ text: /^opus · Moyenne$/ }), null)
   assert.notEqual(view.find({ text: /^deepseek-v4\.1-flash:cloud\[1m\] · Ollama$/ }), null)
   assert.notEqual(view.find({ type: 'Code', text: 'gpt-6-luna' }), null)
   // Seul l'identifiant du modèle passe en police monospace.
-  assert.equal(view.find({ type: 'Code', text: /Ollama|medium|high/ }), null)
+  assert.equal(view.find({ type: 'Code', text: /Ollama|Moyenne|Haute/ }), null)
   await expectClean(view)
 })
 
@@ -795,18 +805,86 @@ test('announces Orca\'s language to the worker once, before anything else is ask
   await expectClean(view)
 })
 
-test('draws the list in English for en-US and any language Orca offers besides French', async () => {
+test('starts in Russian on non-French Orca and offers Russian and English', async () => {
   for (const locale of ['en-US', 'de-DE']) {
     const { view } = await open({ locale, store: { ...SAMPLE_STORE, lastProfileId: 'luna' } })
-    assert.notEqual(view.find({ label: 'New Claude profile' }), null, locale)
-    assert.notEqual(view.find({ label: 'Launch Luna' }), null, locale)
-    assert.notEqual(view.find({ label: 'Edit Opus' }), null, locale)
-    assert.notEqual(view.find({ label: 'Refresh agents' }), null, locale)
-    assert.notEqual(view.find({ type: 'Badge', text: 'Last used' }), null, locale)
-    assert.notEqual(view.find({ text: 'Providers' }), null, locale)
-    assert.equal(view.find({ label: 'Nouveau profil Claude' }), null, locale)
+    assert.notEqual(view.find({ label: 'Новый профиль агента Claude' }), null, locale)
+    assert.notEqual(view.find({ label: 'Запустить Luna' }), null, locale)
+    assert.notEqual(view.find({ label: 'Редактировать Opus' }), null, locale)
+    assert.notEqual(view.find({ label: 'Обновить список агентов' }), null, locale)
+    assert.notEqual(view.find({ type: 'Badge', text: 'Последний запуск' }), null, locale)
+    assert.notEqual(view.find({ text: 'Поставщики' }), null, locale)
+    assert.notEqual(view.find({ text: 'Русский' }), null)
+    assert.notEqual(view.find({ text: 'English' }), null)
     await expectClean(view)
   }
+})
+
+test('switches language in an open profile form with errors and preserves drafts and args', async () => {
+  const { view, profileSaves, languageChanges } = await open({
+    locale: 'ru-RU',
+    saveProfile: () => ({ ok: false, errors: { model: notice('modelTaken', 'Original') } })
+  })
+  await view.press({ label: 'Редактировать Opus' })
+  await view.type({ label: 'Имя' }, 'My Opus')
+  await view.type({ label: 'Модель' }, 'opus-fixture')
+  await view.type({ label: 'Дополнительные аргументы' }, '--note "a b"')
+  await view.press({ text: 'Сохранить' })
+  assert.notEqual(view.find({ text: 'Эта модель уже используется в профиле «Original».' }), null)
+  await view.press({ text: 'English' })
+  assert.notEqual(view.find({ text: 'Edit profile' }), null)
+  assert.notEqual(view.find({ text: 'Model already used by "Original".' }), null)
+  assert.equal(view.find({ type: 'Input', label: 'Name' })?.props.value, 'My Opus')
+  assert.equal(view.find({ type: 'Input', label: 'Model' })?.props.value, 'opus-fixture')
+  assert.equal(view.find({ type: 'Textarea', label: 'Extra arguments' })?.props.value, '--note "a b"')
+  await view.press({ text: 'Save' })
+  assert.deepEqual(profileSaves[1], profileSaves[0])
+  assert.deepEqual(profileSaves[1]?.extraArgs, ['--note', 'a b'])
+  assert.deepEqual(languageChanges, ['en'])
+  await expectClean(view)
+})
+
+test('switches language in an open provider form with a local validation error', async () => {
+  const { view } = await open({ locale: 'fr-FR', interfaceLanguage: 'en' })
+  await view.press({ label: 'New provider' })
+  await view.type({ label: 'Name' }, 'Fixture')
+  await view.type({ label: 'Base URL' }, 'https://provider.example')
+  await view.type({ label: 'Token' }, '$FIXTURE')
+  await view.type({ label: 'Extra variables' }, 'INVALID')
+  await view.press({ text: 'Save' })
+  assert.notEqual(view.find({ text: 'Line 1: expected NAME=value.' }), null)
+  await view.press({ text: 'Русский' })
+  assert.notEqual(view.find({ text: 'Строка 1 должна иметь формат NAME=value.' }), null)
+  assert.equal(view.find({ type: 'Input', label: 'Имя' })?.props.value, 'Fixture')
+  assert.equal(view.find({ type: 'Input', label: 'Базовый URL' })?.props.value, 'https://provider.example')
+  assert.equal(view.find({ type: 'Input', label: 'Токен' })?.props.value, '$FIXTURE')
+  assert.equal(view.find({ type: 'Textarea', label: 'Дополнительные переменные' })?.props.value, 'INVALID')
+  await expectClean(view)
+})
+
+test('a language event from another panel updates an open form without changing its draft', async () => {
+  const { view } = await open({ locale: 'ru-RU' })
+  await view.press({ label: 'Новый поставщик' })
+  await view.type({ label: 'Имя' }, 'Fixture')
+  await view.post('language.changed', { locale: 'en', interfaceLanguage: 'en' })
+  assert.notEqual(view.find({ text: 'New provider' }), null)
+  assert.equal(view.find({ type: 'Input', label: 'Name' })?.props.value, 'Fixture')
+  await expectClean(view)
+})
+
+test('changing language leaves the provider launch confirmation intact', async () => {
+  const { view, launchInputs } = await open({ locale: 'en-US', interfaceLanguage: 'en' })
+  await view.press({ label: 'Launch DeepSeek 4.1 Flash' })
+  const endpoint = SAMPLE_STORE.providers.find((provider) => provider.id === 'ollama')!.baseUrl
+  assert.notEqual(view.find({ text: endpoint }), null)
+  await view.press({ text: 'Русский' })
+  assert.notEqual(view.find({ text: endpoint }), null)
+  assert.deepEqual(launchInputs, [])
+  await view.press({ text: 'Запустить DeepSeek 4.1 Flash' })
+  assert.deepEqual(launchInputs[0]?.confirmation, {
+    providerId: 'ollama', name: 'Ollama', baseUrl: endpoint, workspaceId: focused.workspaceId
+  })
+  await expectClean(view)
 })
 
 test('draws the list in French for fr-FR and fr-CA', async () => {
@@ -827,7 +905,7 @@ test('the folded count of a group is pluralised in English', async () => {
     profiles: [OPUS, ...names.slice(1).map((name) => ({ ...OPUS, id: name, name })), ...SAMPLE_STORE.profiles.filter((p) => p.agentId === 'codex')]
   }
   const { view } = await open({
-    locale: 'en-US',
+    locale: 'en-US', interfaceLanguage: 'en',
     store,
     inventory: { ...ENABLED, agents: ['claude', 'codex', 'grok'] },
     persisted: { plugin: { collapsedAgents: ['claude', 'codex', 'grok'] } }
@@ -839,7 +917,7 @@ test('the folded count of a group is pluralised in English', async () => {
 })
 
 test('the profile form is in English, effort levels included', async () => {
-  const { view } = await open({ locale: 'en-US' })
+  const { view } = await open({ locale: 'en-US', interfaceLanguage: 'en' })
   await view.press({ label: 'Edit Opus' })
   assert.notEqual(view.find({ type: 'Heading', text: 'Edit profile' }), null)
   for (const label of ['Name', 'Avatar', 'Model', 'Effort', 'Provider', 'Extra arguments']) {
@@ -860,7 +938,7 @@ test('the profile form is in English, effort levels included', async () => {
 })
 
 test('an agent icon is labelled in English in the avatar list', async () => {
-  const { view } = await open({ locale: 'en-US', avatars: ['avatars/deepseek.png', 'agent-icons/claude.png'] })
+  const { view } = await open({ locale: 'en-US', interfaceLanguage: 'en', avatars: ['avatars/deepseek.png', 'agent-icons/claude.png'] })
   await view.press({ label: 'New Claude profile' })
   const options = view.find({ label: 'Avatar' })!.props.options as { value: string; label: string }[]
   assert.deepEqual(options.map((option) => option.label), ['None', 'deepseek', 'claude (agent icon)'])
@@ -868,7 +946,7 @@ test('an agent icon is labelled in English in the avatar list', async () => {
 })
 
 test('the provider form is in English, with its own validation message', async () => {
-  const { view, providerSaves } = await open({ locale: 'en-US' })
+  const { view, providerSaves } = await open({ locale: 'en-US', interfaceLanguage: 'en' })
   await view.press({ label: 'New provider' })
   assert.notEqual(view.find({ type: 'Heading', text: 'New provider' }), null)
   for (const label of ['Name', 'Base URL', 'Token', 'Extra variables']) {
@@ -884,17 +962,17 @@ test('the provider form is in English, with its own validation message', async (
 })
 
 test('the empty and error states are in English', async () => {
-  const noAgents = await open({ locale: 'en-US', inventory: { ...ENABLED, agents: [] } })
+  const noAgents = await open({ locale: 'en-US', interfaceLanguage: 'en', inventory: { ...ENABLED, agents: [] } })
   assert.notEqual(noAgents.view.find({ label: 'No agents enabled' }), null)
   assert.equal(noAgents.view.find({ type: 'EmptyState' })?.props.description, "Enable an agent in Orca's settings (Agents).")
   await expectClean(noAgents.view)
 
-  const noWorkspace = await open({ locale: 'en-US', context: null })
+  const noWorkspace = await open({ locale: 'en-US', interfaceLanguage: 'en', context: null })
   assert.notEqual(noWorkspace.view.find({ text: 'Open a workspace to launch a profile.' }), null)
   await expectClean(noWorkspace.view)
 
   const failing = await open({
-    locale: 'en-US',
+    locale: 'en-US', interfaceLanguage: 'en',
     agentsList: () => {
       throw new Error('boom')
     }
@@ -904,18 +982,18 @@ test('the empty and error states are in English', async () => {
   await expectClean(failing.view)
 })
 
-test('the alphabetical order follows the display language, not French', async () => {
-  // En suédois « Ä » vient après « Z » ; en français et en anglais il se range avec « A ».
-  const store: Store = { ...SAMPLE_STORE, providers: [], profiles: ['Zed', 'Äpple'].map((name) => ({ ...OPUS, id: name, name })) }
-  const order = async (locale: string) => {
-    const { view } = await open({ locale, store })
-    const labels = view.findAll({ type: 'IconButton', label: /^(Modifier|Edit|Ändra) / }).map((button) => button.label)
-    await expectClean(view)
-    return labels
+test('the alphabetical order follows the selected language and sorts numbers naturally', async () => {
+  const store: Store = {
+    ...SAMPLE_STORE,
+    providers: [],
+    profiles: ['Zed', 'Агент 10', 'Агент 9'].map((name) => ({ ...OPUS, id: name, name }))
   }
-  assert.deepEqual(await order('sv-SE'), ['Edit Zed', 'Edit Äpple'])
-  assert.deepEqual(await order('en-US'), ['Edit Äpple', 'Edit Zed'])
-  assert.deepEqual(await order('fr-FR'), ['Modifier Äpple', 'Modifier Zed'])
+  const { view } = await open({ locale: 'fr-FR', interfaceLanguage: 'ru', store })
+  const labels = () => view.findAll({ type: 'IconButton', label: /^(Редактировать|Edit) / }).map((button) => button.label)
+  assert.deepEqual(labels(), ['Редактировать Агент 9', 'Редактировать Агент 10', 'Редактировать Zed'])
+  await view.press({ text: 'English' })
+  assert.deepEqual(labels(), ['Edit Zed', 'Edit Агент 9', 'Edit Агент 10'])
+  await expectClean(view)
 })
 
 test('the star pins a profile, and unpins a favorite, through the worker', async () => {

@@ -1,8 +1,11 @@
-// Messages dans la langue d'affichage d'Orca, lue à chaque appel : seul module à mêler `env.locale` et copy.ts.
-import { env } from 'orca'
-import { messagesFor, type Messages } from './copy'
+import { atom, read } from 'orca'
+import { DEFAULT_LOCALE, MESSAGES, type LanguageState, type Messages } from './copy'
 
-export const copy = (): Messages => messagesFor(env.locale)
+export const panelLanguage = atom<LanguageState | null>(null)
 
-/** Comparateur d'affichage : casse et accents ignorés, nombres dans l'ordre naturel (« 9 » avant « 10 »), selon la langue d'Orca. */
-export const byName = (a: string, b: string): number => a.localeCompare(b, env.locale, { sensitivity: 'base', numeric: true })
+const locale = () => read(panelLanguage)?.locale ?? DEFAULT_LOCALE
+export const copy = (): Messages => MESSAGES[locale()]
+
+/** Sort by the current interface language, with names such as 9 and 10 in natural order. */
+export const byName = (a: string, b: string): number =>
+  a.localeCompare(b, locale(), { sensitivity: 'base', numeric: true })

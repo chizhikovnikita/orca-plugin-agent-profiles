@@ -1,5 +1,6 @@
 // Formulaire d'un fournisseur : même principe que celui d'un profil, avec les variables d'environnement en lignes.
 import { atom, Button, Callout, Field, Heading, Input, plugin, read, Row, set, Stack, Textarea, update } from 'orca'
+import { formatFeedback, validationNotices, type Feedback } from './copy'
 import { copy } from './panel-copy'
 import { formatEnvLines, isEnvReference, newId, parseEnvLines, type FieldErrors, type Provider, type Store } from './store'
 
@@ -8,7 +9,7 @@ const LITERAL_TOKEN_MIN_LENGTH = 12
 
 type Draft = { id: string; name: string; baseUrl: string; token: string; extraEnv: string }
 
-type FormState = { draft: Draft; isNew: boolean; errors: FieldErrors; formError: string | null; busy: boolean }
+type FormState = { draft: Draft; isNew: boolean; errors: FieldErrors<Feedback>; formError: Feedback | null; busy: boolean }
 
 /** Formulaire ouvert, ou null quand la liste est affichée. */
 export const providerForm = atom<FormState | null>(null)
@@ -44,7 +45,7 @@ async function save(onStore: (next: Store) => void): Promise<void> {
   const state = read(providerForm)
   if (!state || state.busy) return
   const { draft } = state
-  const parsed = parseEnvLines(draft.extraEnv, copy())
+  const parsed = parseEnvLines(draft.extraEnv, validationNotices)
   if ('error' in parsed) {
     update(providerForm, (s) => (s ? { ...s, errors: { extraEnv: parsed.error }, formError: null } : s))
     return
@@ -86,16 +87,20 @@ export function renderProviderForm(onStore: (next: Store) => void) {
   const state = read(providerForm)
   if (!state) return null
   const { draft, errors, formError, busy, isNew } = state
+  const fieldError = (key: keyof typeof errors) => {
+    const error = errors[key]
+    return error === undefined ? undefined : formatFeedback(error, m)
+  }
   // Le worker range le jeton rogné : l'avertissement lit donc la même valeur.
   const token = draft.token.trim()
   const literalToken = !isEnvReference(token) && token.length > LITERAL_TOKEN_MIN_LENGTH
   return (
     <Stack gap="md">
       <Heading level={3}>{isNew ? m.newProvider : m.editProviderTitle}</Heading>
-      <Field label={m.fieldName} error={errors.name}>
+      <Field label={m.fieldName} error={fieldError('name')}>
         <Input label={m.fieldName} labelHidden value={draft.name} invalid={!!errors.name} onChange={(name) => patch({ name })} />
       </Field>
-      <Field label={m.fieldBaseUrl} error={errors.baseUrl}>
+      <Field label={m.fieldBaseUrl} error={fieldError('baseUrl')}>
         <Input
           label={m.fieldBaseUrl}
           labelHidden
@@ -104,7 +109,7 @@ export function renderProviderForm(onStore: (next: Store) => void) {
           onChange={(baseUrl) => patch({ baseUrl })}
         />
       </Field>
-      <Field label={m.fieldToken} error={errors.token}>
+      <Field label={m.fieldToken} error={fieldError('token')}>
         <Input
           label={m.fieldToken}
           labelHidden
@@ -115,7 +120,7 @@ export function renderProviderForm(onStore: (next: Store) => void) {
         />
       </Field>
       {literalToken ? <Callout tone="warning">{m.literalToken}</Callout> : null}
-      <Field label={m.fieldExtraEnv} error={errors.extraEnv}>
+      <Field label={m.fieldExtraEnv} error={fieldError('extraEnv')}>
         <Textarea
           label={m.fieldExtraEnv}
           labelHidden
@@ -126,7 +131,7 @@ export function renderProviderForm(onStore: (next: Store) => void) {
           onChange={(extraEnv) => patch({ extraEnv })}
         />
       </Field>
-      {formError === null ? null : <Callout tone="danger">{formError}</Callout>}
+      {formError === null ? null : <Callout tone="danger">{formatFeedback(formError, m)}</Callout>}
       <Row justify="between" align="center">
         <Row gap="xs">
           <Button disabled={busy} onPress={() => save(onStore)}>

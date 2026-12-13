@@ -1,9 +1,15 @@
-// Tout le texte affiché par le plugin, en un seul endroit, en anglais et en français.
-// Module pur (sans 'orca') : le worker, le panneau et les tests l'importent tous.
+// Runtime copy shared by the panel, worker and tests.
 
-export type Locale = 'en' | 'fr'
+export const LOCALES = ['ru', 'en', 'fr'] as const
+export type Locale = (typeof LOCALES)[number]
+export const DEFAULT_LOCALE = 'ru'
+export const INTERFACE_LANGUAGES = { ru: 'Русский', en: 'English', fr: 'Français' } as const
+export type InterfaceLanguage = keyof typeof INTERFACE_LANGUAGES
+export type LanguageState = { locale: Locale; interfaceLanguage: InterfaceLanguage | null }
 
-export const LOCALES: readonly Locale[] = ['en', 'fr']
+export function isInterfaceLanguage(value: unknown): value is InterfaceLanguage {
+  return value === 'ru' || value === 'en' || value === 'fr'
+}
 
 /** Niveaux d'effort que les agents de la table acceptent (`src/agents.ts`) ; une valeur inconnue s'affiche telle quelle. */
 export type EffortKey = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
@@ -79,6 +85,8 @@ export type Messages = {
   loading: string
   loadFailedTitle: string
   retry: string
+  fieldInterfaceLanguage: string
+  languageSaveFailed: string
 
   // Formulaires.
   fieldName: string
@@ -171,6 +179,8 @@ const fr: Messages = {
   loading: 'Chargement',
   loadFailedTitle: 'Chargement impossible',
   retry: 'Réessayer',
+  fieldInterfaceLanguage: 'Langue de l’interface',
+  languageSaveFailed: 'Impossible d’enregistrer la langue de l’interface.',
 
   fieldName: 'Nom',
   fieldAvatar: 'Avatar',
@@ -269,6 +279,8 @@ const en: Messages = {
   loading: 'Loading',
   loadFailedTitle: "Couldn't load",
   retry: 'Retry',
+  fieldInterfaceLanguage: 'Interface language',
+  languageSaveFailed: 'Could not save the interface language.',
 
   fieldName: 'Name',
   fieldAvatar: 'Avatar',
@@ -301,11 +313,174 @@ const en: Messages = {
   }
 }
 
-export const MESSAGES: Record<Locale, Messages> = { en, fr }
+const russianPlural = new Intl.PluralRules('ru')
 
-/** `fr` quand la sous-étiquette de langue est `fr` (`fr`, `fr-FR`, `fr_CA`), `en` pour tout le reste. */
-export function localeOf(tag: string): Locale {
-  return /^fr(?:[-_]|$)/i.test(tag.trim()) ? 'fr' : 'en'
+const ru: Messages = {
+  nameRequired: 'Укажите имя.',
+  modelRequired: 'Укажите модель.',
+  modelTaken: (name) => `Эта модель уже используется в профиле «${name}».`,
+  providerNotFound: 'Поставщик не найден.',
+  nameTaken: 'У этого агента уже есть профиль с таким именем.',
+  agentUnknown: 'Неизвестный агент.',
+  modelNotAccepted: 'Этот агент не поддерживает выбор модели.',
+  effortNotSupported: 'Агент не поддерживает этот уровень рассуждений.',
+  providerClaudeOnly: 'Выбор поставщика доступен только для Claude.',
+  baseUrlRequired: 'Укажите URL.',
+  baseUrlScheme: 'URL должен начинаться с http:// или https://.',
+  baseUrlNoV1: 'Уберите /v1 в конце URL. Claude Code добавляет /v1/messages.',
+  tokenRequired: 'Укажите токен.',
+  envLine: (line) => `Строка ${line} должна иметь формат NAME=value.`,
+  providerInUse: (names) => `Поставщик используется в профилях: ${names}.`,
+  noWorkspace: 'Откройте рабочую область, чтобы запустить профиль агента.',
+  routingNotTaken: 'Маршрутизация не применилась. Claude использует вашу учётную запись Anthropic. Закройте терминал.',
+  noLastProfile: 'Вы ещё не запускали ни одного профиля агента.',
+  profileNotFound: 'Профиль агента не найден.',
+  profileNotApplied: (name) => `Профиль «${name}» не применился. Агент запущен с настройками Orca.`,
+  agentDisabled: (label) => `Агент ${label} отключён в Orca.`,
+  profileProviderMissing: (name) => `Поставщик профиля «${name}» не найден.`,
+  launched: (name) => `Профиль «${name}» запущен.`,
+  favoritesFull: (max) => `Лимит избранного: ${max}. Снимите звёздочку с одного из профилей.`,
+  favoritesFullHidden: (max, names) =>
+    `Лимит избранного: ${max}. Избранные профили отключённых агентов скрыты: ${names}. Включите агента, чтобы снять звёздочку.`,
+  noFavoriteInSlot: (slot) => `На позиции ${slot} нет избранного профиля.`,
+  favoriteTooltip: (name, agentLabel) => `Запустить ${name} (${agentLabel})`,
+  secureEndpoint: 'Используйте HTTPS или HTTP на адресе обратной петли. Уберите учётные данные, параметры запроса и фрагмент из URL.',
+  reservedEnv: 'Переменные маршрутизации зарезервированы. Для секретов используйте ссылки вида $NAME.',
+  literalToken: 'Укажите ссылку вида $NAME или тестовое значение ollama.',
+  envMissing: 'переменная отсутствует в оболочке, экспортируйте её в ~/.zshenv',
+  envMissingWindows: 'добавьте переменную в настройки переменных среды вашей учётной записи Windows, затем выйдите из неё и войдите снова',
+  providerShellUnsupported: 'Для работы с поставщиками в Windows выберите PowerShell в настройках терминала Orca.',
+  providerConfirmationRequired: 'Откройте панель «Агенты» и подтвердите поставщика, чтобы запустить этот профиль.',
+  providerConfirmationChanged: 'Профиль, поставщик или рабочая область изменились. Проверьте поставщика и подтвердите запуск снова.',
+  launchExpired: 'Время ожидания запуска истекло. Проверьте профиль и повторите попытку.',
+
+  tabProviders: 'Поставщики',
+  newProfileFor: (label) => `Новый профиль агента ${label}`,
+  newProvider: 'Новый поставщик',
+  editProfileTitle: 'Редактирование профиля агента',
+  editProviderTitle: 'Редактирование поставщика',
+  refreshAgents: 'Обновить список агентов',
+  launch: (name) => `Запустить ${name}`,
+  confirmProviderLaunch: (name, provider) => `Запустить «${name}» через поставщика «${provider}»?`,
+  edit: (name) => `Редактировать ${name}`,
+  addFavorite: (name) => `Закрепить ${name} в строке состояния`,
+  removeFavorite: (name) => `Открепить ${name} из строки состояния`,
+  lastBadge: 'Последний запуск',
+  unknownProvider: 'Неизвестный поставщик',
+  noProfileForAgent: 'Нет профилей',
+  collapseGroup: (label) => `Свернуть группу ${label}`,
+  expandGroup: (label) => `Развернуть группу ${label}`,
+  profileCount: (count) => {
+    if (count === 0) return 'Нет профилей'
+    const form = russianPlural.select(count)
+    return `${count} ${form === 'one' ? 'профиль' : form === 'few' ? 'профиля' : 'профилей'}`
+  },
+  noProviderHint: 'Нажмите +, чтобы добавить поставщика.',
+  detectingAgents: 'Поиск агентов',
+  detectFailedTitle: 'Не удалось найти агентов',
+  noAgentTitle: 'Нет включённых агентов',
+  noAgentHint: 'Включите агента в Orca: Настройки → Агенты.',
+  settingsUnreadable: 'Не удалось прочитать настройки Orca. Показаны все установленные агенты.',
+  launchFailedTitle: 'Не удалось запустить профиль',
+  loading: 'Загрузка',
+  loadFailedTitle: 'Не удалось загрузить профили',
+  retry: 'Повторить',
+  fieldInterfaceLanguage: 'Язык интерфейса',
+  languageSaveFailed: 'Не удалось сохранить язык интерфейса.',
+
+  fieldName: 'Имя',
+  fieldAvatar: 'Аватар',
+  fieldProvider: 'Поставщик',
+  fieldModel: 'Модель',
+  fieldEffort: 'Уровень рассуждений',
+  fieldExtraArgs: 'Дополнительные аргументы',
+  extraArgsPlaceholder: 'По одному аргументу на строку',
+  fieldBaseUrl: 'Базовый URL',
+  fieldToken: 'Токен',
+  tokenPlaceholder: '$NAME',
+  fieldExtraEnv: 'Дополнительные переменные',
+  extraEnvPlaceholder: 'NAME=value, по одной переменной на строку',
+  save: 'Сохранить',
+  cancel: 'Отмена',
+  remove: 'Удалить',
+  avatarNone: 'Без аватара',
+  agentIconLabel: (name) => `${name} (значок агента)`,
+  providerNone: 'Без поставщика (учётная запись Anthropic)',
+  effortDefault: 'По умолчанию в Orca',
+  efforts: {
+    off: 'Отключён',
+    minimal: 'Минимальный',
+    low: 'Низкий',
+    medium: 'Средний',
+    high: 'Высокий',
+    xhigh: 'Очень высокий',
+    max: 'Максимальный',
+    ultra: 'Ультра'
+  }
 }
 
-export const messagesFor = (tag: string): Messages => MESSAGES[localeOf(tag)]
+export const MESSAGES: Record<Locale, Messages> = { ru, en, fr }
+
+export function localeOf(tag: unknown): Locale {
+  const language = typeof tag === 'string' ? tag.trim().toLowerCase().split(/[-_]/, 1)[0] : undefined
+  return LOCALES.find((locale) => locale === language) ?? DEFAULT_LOCALE
+}
+
+export const messagesFor = (tag: unknown): Messages => MESSAGES[localeOf(tag)]
+
+/** Without a plugin preference, keep the existing French interface on French Orca. */
+export const automaticLocale = (tag: unknown): 'ru' | 'fr' => localeOf(tag) === 'fr' ? 'fr' : DEFAULT_LOCALE
+
+export const effortLabel = (value: string, messages: Messages): string =>
+  Object.hasOwn(messages.efforts, value) ? messages.efforts[value as EffortKey] : value
+
+type MessageKey = Exclude<keyof Messages, 'efforts'>
+type MessageArgs<K extends MessageKey> = Messages[K] extends (...args: infer A) => string ? A : []
+type Notice = { [K in MessageKey]: { key: K; args: MessageArgs<K> } }[MessageKey]
+
+/** A raw string is an external diagnostic. Plugin-owned messages carry their copy key and arguments. */
+export type Feedback = string | Notice
+
+export function notice<K extends MessageKey>(key: K, ...args: MessageArgs<K>): Notice {
+  return { key, args } as Notice
+}
+
+export function formatFeedback(value: Feedback, messages: Messages): string {
+  if (typeof value === 'string') return value
+  const entry = messages[value.key]
+  return typeof entry === 'string' ? entry : (entry as (...args: Array<number | string>) => string)(...value.args)
+}
+
+type ValidationKey =
+  | 'nameRequired' | 'nameTaken' | 'agentUnknown' | 'modelRequired' | 'modelNotAccepted' | 'modelTaken'
+  | 'effortNotSupported' | 'providerClaudeOnly' | 'providerNotFound' | 'baseUrlRequired' | 'baseUrlScheme'
+  | 'secureEndpoint' | 'baseUrlNoV1' | 'tokenRequired' | 'literalToken' | 'reservedEnv'
+  | 'profileNotFound' | 'favoritesFull' | 'providerInUse' | 'envLine'
+
+export type ValidationCopy<T> = {
+  [K in ValidationKey]: Messages[K] extends (...args: infer A) => string ? (...args: A) => T : T
+}
+
+/** The same validation rules can produce rendered text or feedback that can be translated later. */
+export const validationNotices: ValidationCopy<Notice> = {
+  nameRequired: notice('nameRequired'),
+  nameTaken: notice('nameTaken'),
+  agentUnknown: notice('agentUnknown'),
+  modelRequired: notice('modelRequired'),
+  modelNotAccepted: notice('modelNotAccepted'),
+  modelTaken: (name) => notice('modelTaken', name),
+  effortNotSupported: notice('effortNotSupported'),
+  providerClaudeOnly: notice('providerClaudeOnly'),
+  providerNotFound: notice('providerNotFound'),
+  baseUrlRequired: notice('baseUrlRequired'),
+  baseUrlScheme: notice('baseUrlScheme'),
+  secureEndpoint: notice('secureEndpoint'),
+  baseUrlNoV1: notice('baseUrlNoV1'),
+  tokenRequired: notice('tokenRequired'),
+  literalToken: notice('literalToken'),
+  reservedEnv: notice('reservedEnv'),
+  profileNotFound: notice('profileNotFound'),
+  favoritesFull: (max) => notice('favoritesFull', max),
+  providerInUse: (names) => notice('providerInUse', names),
+  envLine: (line) => notice('envLine', line)
+}

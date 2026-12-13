@@ -1,7 +1,7 @@
 // Modèle de données du plugin : types, validation et analyse des lignes d'environnement.
 // Fonctions pures, sans dépendance à l'hôte Orca.
 import { agentById } from './agents'
-import type { Messages } from './copy'
+import type { ValidationCopy } from './copy'
 
 export const STORE_KEY = 'store.v2'
 
@@ -42,8 +42,8 @@ export type Store = {
 /** Emplacements de la barre d'état déclarés dans le manifeste (`favorite-1` à `favorite-5`). */
 export const MAX_FAVORITES = 5
 
-export type FieldErrors = Partial<
-  Record<'name' | 'agentId' | 'model' | 'effort' | 'providerId' | 'baseUrl' | 'token' | 'extraEnv', string>
+export type FieldErrors<T = string> = Partial<
+  Record<'name' | 'agentId' | 'model' | 'effort' | 'providerId' | 'baseUrl' | 'token' | 'extraEnv', T>
 >
 
 export const EMPTY_STORE: Store = { version: 2, providers: [], profiles: [], lastProfileId: null, favoriteIds: [] }
@@ -102,7 +102,7 @@ export function favoriteProfiles(store: Store): Profile[] {
 }
 
 /** Ajoute en fin de liste ou retire ; refuse un ajout au-delà des emplacements. Retirer un non-favori ne change rien. */
-export function setFavorite(store: Store, profileId: string, favorite: boolean, m: Messages): { store: Store } | { error: string } {
+export function setFavorite<T extends object | string>(store: Store, profileId: string, favorite: boolean, m: ValidationCopy<T>): { store: Store } | { error: T } {
   if (!store.profiles.some((p) => p.id === profileId)) return { error: m.profileNotFound }
   // Même objet rendu quand rien ne change : le worker n'écrit alors rien.
   if (store.favoriteIds.includes(profileId) === favorite) return { store }
@@ -129,8 +129,8 @@ export function sameModel(a: string, b: string): boolean {
 }
 
 /** Une erreur au plus par champ. Un agent inconnu arrête la validation : sa grammaire manque pour juger le reste. */
-export function validateProfile(store: Store, draft: Profile, m: Messages): FieldErrors {
-  const errors: FieldErrors = {}
+export function validateProfile<T extends object | string>(store: Store, draft: Profile, m: ValidationCopy<T>): FieldErrors<T> {
+  const errors: FieldErrors<T> = {}
   const name = draft.name.trim()
   if (name === '') errors.name = m.nameRequired
   else if (store.profiles.some((p) => p.id !== draft.id && p.agentId === draft.agentId && p.name.trim() === name)) {
@@ -176,8 +176,8 @@ function validEndpoint(value: string): boolean {
   }
 }
 
-export function validateProvider(_store: Store, draft: Provider, m: Messages): FieldErrors {
-  const errors: FieldErrors = {}
+export function validateProvider<T extends object | string>(_store: Store, draft: Provider, m: ValidationCopy<T>): FieldErrors<T> {
+  const errors: FieldErrors<T> = {}
   if (draft.name.trim() === '') errors.name = m.nameRequired
   const baseUrl = draft.baseUrl.trim()
   if (baseUrl === '') errors.baseUrl = m.baseUrlRequired
@@ -216,14 +216,14 @@ export function upsertProvider(store: Store, provider: Provider): Store {
   return { ...store, providers: upsertById(store.providers, provider) }
 }
 
-export function removeProvider(store: Store, providerId: string, m: Messages): { store: Store } | { error: string } {
+export function removeProvider<T extends object | string>(store: Store, providerId: string, m: ValidationCopy<T>): { store: Store } | { error: T } {
   const users = store.profiles.filter((p) => p.providerId === providerId)
   if (users.length > 0) return { error: m.providerInUse(users.map((p) => p.name).join(', ')) }
   return { store: { ...store, providers: store.providers.filter((p) => p.id !== providerId) } }
 }
 
 /** Une ligne `NOM=valeur` par variable ; la valeur est tout ce qui suit le premier `=`. */
-export function parseEnvLines(text: string, m: Messages): { env: Record<string, string> } | { error: string } {
+export function parseEnvLines<T extends object | string>(text: string, m: ValidationCopy<T>): { env: Record<string, string> } | { error: T } {
   const env: Record<string, string> = {}
   const lines = text.split(/\r?\n/)
   for (const [index, line] of lines.entries()) {

@@ -16,6 +16,8 @@ import {
   userDataFromPluginFile
 } from './inventory'
 
+const POSIX = { platform: 'darwin', pathExt: '', home: '/fixture' }
+
 const ROMAIN_FOUND = new Set(['claude', 'codex', 'agy', 'grok', 'opencode', 'pi', 'dsh-tui', 'dsh', 'gemini'])
 
 test('keeps installed agents that are not disabled, in Orca catalog order', () => {
@@ -92,11 +94,13 @@ test('reads the shell probe between its markers only', () => {
 })
 
 test('falls back to the PATH when the login shell fails', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-profiles-path-'))
+  // A relative fixture directory is valid in a POSIX-style PATH on Windows too.
+  const dir = mkdtempSync('./agent-profiles-path-')
   try {
     writeFileSync(join(dir, 'fakeagent'), '#!/bin/sh\n', { mode: 0o755 })
-    const found = await findCommands(['fakeagent', 'absent-agent', join(dir, 'fakeagent')], async () => ({ ok: false, stdout: '' }), dir)
-    assert.deepEqual(found, new Set(['fakeagent', join(dir, 'fakeagent')]))
+    const explicit = join(dir, 'fakeagent').replace(/\\/g, '/')
+    const found = await findCommands(['fakeagent', 'absent-agent', explicit], async () => ({ ok: false, stdout: '' }), dir, undefined, POSIX)
+    assert.deepEqual(found, new Set(['fakeagent', explicit]))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -104,10 +108,10 @@ test('falls back to the PATH when the login shell fails', async () => {
 
 test('tells the caller when the login shell failed and the PATH answered instead', async () => {
   let fallbacks = 0
-  await findCommands(['fakeagent'], async () => ({ ok: false, stdout: '' }), '', () => fallbacks++)
+  await findCommands(['fakeagent'], async () => ({ ok: false, stdout: '' }), '', () => fallbacks++, POSIX)
   assert.equal(fallbacks, 1)
   // Une sortie sans marqueurs vaut un échec du shell.
-  await findCommands(['fakeagent'], async () => ({ ok: true, stdout: 'noise' }), '', () => fallbacks++)
+  await findCommands(['fakeagent'], async () => ({ ok: true, stdout: 'noise' }), '', () => fallbacks++, POSIX)
   assert.equal(fallbacks, 2)
 })
 
@@ -184,7 +188,7 @@ test('on Windows, searches the PATH with its extensions and never runs a login s
 test('does not call the fallback hook when the login shell answered', async () => {
   let fallbacks = 0
   const stdout = '__AGENT_PROFILES__\nclaude=/u/bin/claude\n__AGENT_PROFILES__\n'
-  const found = await findCommands(['claude'], async () => ({ ok: true, stdout }), '', () => fallbacks++)
+  const found = await findCommands(['claude'], async () => ({ ok: true, stdout }), '', () => fallbacks++, POSIX)
   assert.deepEqual(found, new Set(['claude']))
   assert.equal(fallbacks, 0)
 })

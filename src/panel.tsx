@@ -25,12 +25,13 @@ import {
   type PanelContext
 } from 'orca'
 import { agentById, type AgentSpec } from './agents'
-import { byName, copy } from './panel-copy'
+import { byName, copy, panelLanguage } from './panel-copy'
+import { DEFAULT_LOCALE, effortLabel, formatFeedback, INTERFACE_LANGUAGES, notice, type Feedback, type InterfaceLanguage } from './copy'
 import { themedIcon } from './icons'
 import type { Inventory } from './inventory'
 import { openProfileForm, profileForm, renderProfileForm } from './profile-form'
 import { openProviderForm, providerForm, renderProviderForm } from './provider-form'
-import type { LaunchInput } from './protocol'
+import type { LaunchInput, LaunchResult } from './protocol'
 import { favoriteProfiles, MAX_FAVORITES, type Profile, type Provider, type Store } from './store'
 
 type WorkspaceContext = { workspaceId?: string } | null
@@ -50,16 +51,33 @@ const workspaceId = atom<string | null | undefined>(undefined)
 /** Vrai tant qu'une demande ⟳ attend la sonde du worker : le bouton est alors grisé. */
 const refreshing = atom(false)
 /** Raison du dernier lancement refusé ; reste affichée jusqu'au prochain lancement ou changement du store. */
-const launchFailure = atom<string | null>(null)
+const launchFailure = atom<Feedback | null>(null)
 const pendingLaunch = atom<{
   profileId: string
   profileName: string
   confirmation: NonNullable<LaunchInput['confirmation']>
 } | null>(null)
 /** Raison du dernier changement de favori refusé (plus de place, profil disparu). */
-const favoriteFailure = atom<string | null>(null)
+const favoriteFailure = atom<Feedback | null>(null)
 /** Agents dont le groupe est replié ; gardé d'une session d'Orca à l'autre, le même pour tous les workspaces. */
 const collapsedAgents = atom<string[]>('collapsedAgents', [], { persist: 'plugin' })
+const savingLanguage = atom(false)
+const languageSaveFailed = atom(false)
+
+async function chooseLanguage(interfaceLanguage: InterfaceLanguage): Promise<void> {
+  if (read(savingLanguage)) return
+  const previous = read(panelLanguage)
+  set(savingLanguage, true)
+  set(languageSaveFailed, false)
+  try {
+    const next = await plugin.request('interfaceLanguage.set', { interfaceLanguage })
+    if (read(panelLanguage) === previous) set(panelLanguage, next)
+  } catch {
+    set(languageSaveFailed, true)
+  } finally {
+    set(savingLanguage, false)
+  }
+}
 
 function toggleGroup(agentId: string): void {
   update(collapsedAgents, (ids) => (ids.includes(agentId) ? ids.filter((id) => id !== agentId) : [...ids, agentId]))
@@ -85,7 +103,19 @@ async function readContext(): Promise<void> {
   }
 }
 
+async function restoreLanguage(): Promise<void> {
+  const previous = read(panelLanguage)
+  if (previous !== null) return
+  try {
+    const next = await plugin.request('locale.set', { locale: env.locale })
+    if (read(panelLanguage) === previous && !read(savingLanguage)) set(panelLanguage, next)
+  } catch {
+    // Повторная загрузка профилей восстановит язык, когда воркер снова будет доступен.
+  }
+}
+
 async function loadStore(): Promise<void> {
+  void restoreLanguage()
   set(loadError, null)
   try {
     set(store, await plugin.request('store.get'))
@@ -124,7 +154,7 @@ function applyStore(next: Store): void {
   set(favoriteFailure, null)
 }
 
-async function runLaunch(request: Promise<{ ok: true } | { ok: false; reason: string }>): Promise<void> {
+async function runLaunch(request: Promise<LaunchResult>): Promise<void> {
   set(launchFailure, null)
   try {
     const result = await request
@@ -139,7 +169,7 @@ function launch(current: Store, profile: Profile): Promise<void> | void {
   const provider = current.providers.find((entry) => entry.id === profile.providerId)
   const workspace = read(workspaceId)
   if (!provider || typeof workspace !== 'string') {
-    set(launchFailure, provider ? copy().noWorkspace : copy().profileProviderMissing(profile.name))
+    set(launchFailure, provider ? notice('noWorkspace') : notice('profileProviderMissing', profile.name))
     return
   }
   set(launchFailure, null)
@@ -174,10 +204,7 @@ export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on('store.changed', applyStore))
   ctx.subscriptions.push(plugin.on('agents.changed', applyInventory))
   ctx.subscriptions.push(on('workspace.changed', (payload) => applyContext(payload.context)))
-  // D'abord : le worker n'a pas de locale, il parle la dernière annoncée (validations, refus du hook, relance).
-  // Un échec est sans gravité : le worker garde la dernière langue reçue (l'anglais par défaut), et ses autres
-  // réponses échoueraient visiblement s'il était injoignable.
-  void plugin.request('locale.set', { locale: env.locale }).catch(() => undefined)
+  ctx.subscriptions.push(plugin.on('language.changed', (next) => set(panelLanguage, next)))
   void readContext()
   void loadStore()
   void loadInventory('agents.list')
@@ -218,7 +245,7 @@ function renderMonogram(name: string) {
 
 /** « modèle · effort · fournisseur », les parties absentes omises ; seul le modèle est en police monospace. */
 function renderProfileSummary(current: Store, profile: Profile) {
-  const tail = [profile.effort, profile.providerId === null ? null : providerName(current, profile)].filter((part) => part !== null).join(' · ')
+  const tail = [profile.effort === null ? null : effortLabel(profile.effort, copy()), profile.providerId === null ? null : providerName(current, profile)].filter((part) => part !== null).join(' · ')
   if (profile.model === null && tail === '') return null
   return (
     <Text muted size="xs" truncate>
@@ -414,6 +441,31 @@ function renderGroups(current: Store, agents: Inventory | null, canLaunch: boole
 
 export default function Panel() {
   const m = copy()
+  const language = read(panelLanguage)
+  const selected = language?.locale ?? DEFAULT_LOCALE
+  return (
+    <Stack gap="md">
+      <Row align="center" gap="xs">
+        <Text size="xs">{m.fieldInterfaceLanguage}</Text>
+        {(['ru', 'en', 'fr'] as const).map((value) => (
+          <Button
+            key={value}
+            variant={selected === value ? 'solid' : 'outline'}
+            disabled={read(savingLanguage) || language?.interfaceLanguage === value}
+            onPress={() => chooseLanguage(value)}
+          >
+            {INTERFACE_LANGUAGES[value]}
+          </Button>
+        ))}
+      </Row>
+      {read(languageSaveFailed) ? <Callout tone="warning">{m.languageSaveFailed}</Callout> : null}
+      {renderContent()}
+    </Stack>
+  )
+}
+
+function renderContent() {
+  const m = copy()
   const current = read(store)
   const failed = read(loadError)
   if (current === null) {
@@ -477,10 +529,10 @@ export default function Panel() {
       {agents?.settingsReadable === false ? <Callout tone="neutral">{m.settingsUnreadable}</Callout> : null}
       {failure === null ? null : (
         <Callout tone="danger" title={m.launchFailedTitle}>
-          {failure}
+          {formatFeedback(failure, m)}
         </Callout>
       )}
-      {favoriteRefusal === null ? null : <Callout tone="warning">{favoriteRefusal}</Callout>}
+      {favoriteRefusal === null ? null : <Callout tone="warning">{formatFeedback(favoriteRefusal, m)}</Callout>}
       {detectFailure === null ? null : (
         <Stack gap="sm">
           <Callout tone="danger" title={m.detectFailedTitle}>

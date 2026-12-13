@@ -4,7 +4,10 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { agentById } from './agents'
 import { listAvatarFiles, pluginDirectory } from './avatars'
-import { LOCALES, localeOf, MESSAGES, type Locale, type Messages } from './copy'
+import {
+  automaticLocale, DEFAULT_LOCALE, formatFeedback, isInterfaceLanguage, MESSAGES, notice, validationNotices,
+  type Feedback, type InterfaceLanguage, type LanguageState
+} from './copy'
 import { detectAgents, enabledAgents, REAL_INVENTORY_DEPS, type Inventory, type InventoryDeps } from './inventory'
 import { applyProfile, supportsProviders } from './launch'
 import type { DeleteResult, LaunchInput, LaunchResult, SaveResult } from './protocol'
@@ -33,8 +36,9 @@ const PENDING_TTL_MS = 15_000
 /** Âge maximal d'un inventaire servi par `agents.list` sans nouvelle sonde. */
 const INVENTORY_TTL_MS = 10_000
 
-/** Clé de stockage de la dernière langue annoncée par un panneau : distincte de celle du store, qui ne change pas de forme. */
+/** Orca-derived locale cache and explicit plugin preference, independent of store.v2. */
 export const LOCALE_KEY = 'ui.locale'
+export const INTERFACE_LANGUAGE_KEY = 'interfaceLanguage'
 
 type Source = 'panel' | 'relaunch' | 'favorite'
 
@@ -60,7 +64,7 @@ export default function activate(orca: OrcaWorkerApi): Promise<void> {
 export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Promise<void> {
   let store: Store = EMPTY_STORE
   let pending: Pending | null = null
-  let lastDenyReason: string | null = null
+  let lastDenyReason: Feedback | null = null
   let writing: Promise<unknown> = Promise.resolve()
   let launching: Promise<unknown> = Promise.resolve()
   let inventory: Inventory | null = null
@@ -70,11 +74,10 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
   /** Numéro de la dernière sonde lancée : une sonde plus ancienne qui finit après ne doit rien écrire. */
   let generation = 0
   let settingsReadable: boolean | null = null
-  /** Langue des messages du worker (refus, validations, retour de commande) ; celle du dernier panneau monté. */
-  let locale: Locale = 'en'
-  /** Valeur présente dans le stockage, pour n'écrire que lorsqu'elle change. */
-  let storedLocale: Locale | null = null
-  const m = (): Messages => MESSAGES[locale]
+  let interfaceLanguage: InterfaceLanguage | null = null
+  let hostLocale: 'ru' | 'fr' = DEFAULT_LOCALE
+  const language = (): LanguageState => ({ locale: interfaceLanguage ?? hostLocale, interfaceLanguage })
+  const m = () => MESSAGES[language().locale]
   /** Dernier état envoyé à chaque emplacement de la barre d'état, pour n'appeler l'hôte que sur un changement. */
   const shownItems = new Map<string, string>()
   let statusSync: Promise<void> = Promise.resolve()
@@ -96,22 +99,22 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
     store = EMPTY_STORE
   }
 
-  /** Langue relue au démarrage : anglais tant qu'aucun panneau n'en a annoncé une, puis la dernière vue. */
-  async function loadLocale(): Promise<void> {
+  async function readLanguageKey(key: string): Promise<unknown> {
     try {
-      const raw = await orca.storage.get(LOCALE_KEY)
-      const known = LOCALES.find((candidate) => candidate === raw)
-      if (known) {
-        locale = known
-        storedLocale = known
-      }
+      return await orca.storage.get(key)
     } catch (error) {
-      // Appel best effort : une lecture refusée laisse l'anglais, elle ne doit pas empêcher l'activation.
       orca.log(`locale read failed code=${codeOf(error)}`)
+      return null
     }
   }
 
-  const ready = Promise.all([load(), loadLocale()]).then(() => undefined)
+  async function loadLanguage(): Promise<void> {
+    const [preference, cached] = await Promise.all([readLanguageKey(INTERFACE_LANGUAGE_KEY), readLanguageKey(LOCALE_KEY)])
+    if (isInterfaceLanguage(preference)) interfaceLanguage = preference
+    hostLocale = automaticLocale(cached)
+  }
+
+  const ready = Promise.all([load(), loadLanguage()]).then(() => undefined)
 
   /** Sonde les agents activés ; poste `agents.changed` si la liste ou la lisibilité des réglages a bougé. */
   function probe(): Promise<Inventory> {
@@ -201,12 +204,12 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
   const save = <T extends Profile | Provider>(
     draft: T,
     kind: 'profile' | 'provider',
-    validate: (current: Store, draft: T, messages: Messages) => FieldErrors,
+    validate: (current: Store, draft: T, messages: typeof validationNotices) => FieldErrors<Feedback>,
     upsert: (current: Store, item: T) => Store
   ): Promise<SaveResult> =>
     serialize(async () => {
       await ready
-      const errors = validate(store, draft, m())
+      const errors = validate(store, draft, validationNotices)
       if (Object.keys(errors).length > 0) return { ok: false, errors }
       const id = draft.id === '' ? newId(kind) : draft.id
       return { ok: true, store: await commit(upsert(store, { ...draft, id })) }
@@ -226,13 +229,13 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
     await ready
     lastDenyReason = null
     const profile = store.profiles.find((p) => p.id === profileId)
-    if (!profile) return { ok: false, reason: m().profileNotFound }
-    if (!agentById(profile.agentId)) return { ok: false, reason: m().agentUnknown }
+    if (!profile) return { ok: false, reason: notice('profileNotFound') }
+    if (!agentById(profile.agentId)) return { ok: false, reason: notice('agentUnknown') }
     if (profile.providerId !== null && (source !== 'panel' || !confirmation)) {
-      return { ok: false, reason: m().providerConfirmationRequired }
+      return { ok: false, reason: notice('providerConfirmationRequired') }
     }
     const provider = profile.providerId === null ? null : store.providers.find((p) => p.id === profile.providerId)
-    if (provider === undefined) return { ok: false, reason: m().profileProviderMissing(profile.name) }
+    if (provider === undefined) return { ok: false, reason: notice('profileProviderMissing', profile.name) }
     if (
       confirmation &&
       (!provider ||
@@ -240,15 +243,15 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
         confirmation.name !== provider.name ||
         confirmation.baseUrl !== provider.baseUrl)
     ) {
-      return { ok: false, reason: m().providerConfirmationChanged }
+      return { ok: false, reason: notice('providerConfirmationChanged') }
     }
     if (provider !== null) {
       // Не полагаемся только на доставку хука хостом.
-      const error = Object.values(validateProvider(store, provider, m()))[0]
+      const error = Object.values(validateProvider(store, provider, validationNotices))[0]
       if (error) return { ok: false, reason: error }
     }
     const context = await orca.host.call('workspace.readContext', {})
-    if (!context?.workspaceId) return { ok: false, reason: m().noWorkspace }
+    if (!context?.workspaceId) return { ok: false, reason: notice('noWorkspace') }
     // Пока читали активный workspace, профиль или провайдер могли отредактировать в другом окне.
     if (
       confirmation &&
@@ -256,7 +259,7 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
         !store.profiles.includes(profile) ||
         (provider !== null && !store.providers.includes(provider)))
     ) {
-      return { ok: false, reason: m().providerConfirmationChanged }
+      return { ok: false, reason: notice('providerConfirmationChanged') }
     }
 
     // agent.launch ne prend ni modèle ni env : le hook ci-dessous applique le profil en attente.
@@ -275,7 +278,7 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
     if (unconsumed) {
       // Un agent non réglé tourne avec les réglages d'Orca (pour Claude, le compte Anthropic) : le montrer.
       await focusTerminal(launched.terminalId)
-      return { ok: false, reason: profile.providerId !== null ? m().routingNotTaken : m().profileNotApplied(profile.name) }
+      return { ok: false, reason: profile.providerId !== null ? notice('routingNotTaken') : notice('profileNotApplied', profile.name) }
     }
     await focusTerminal(launched.terminalId)
     await serialize(() => commit({ ...store, lastProfileId: profileId }))
@@ -294,17 +297,26 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
     }
   }
 
-  orca.panels.handle('locale.set', async ({ locale: tag }) => {
+  function publishLanguage(): LanguageState {
+    const current = language()
+    orca.panels.post('language.changed', current)
+    void syncStatusBar()
+    return current
+  }
+
+  orca.panels.handle('locale.set', async () => {
     await ready
-    locale = localeOf(tag)
-    if (storedLocale !== locale) {
-      await orca.storage.set(LOCALE_KEY, locale)
-      storedLocale = locale
-    }
-    // Les infobulles de la barre d'état suivent la langue annoncée.
-    syncStatusBar()
-    return { ok: true as const }
+    return language()
   })
+
+  orca.panels.handle('interfaceLanguage.set', ({ interfaceLanguage: preference }) => serialize(async () => {
+    await ready
+    if (!isInterfaceLanguage(preference)) throw new TypeError('Invalid interfaceLanguage')
+    if (interfaceLanguage === preference) return language()
+    await orca.storage.set(INTERFACE_LANGUAGE_KEY, preference)
+    interfaceLanguage = preference
+    return publishLanguage()
+  }))
 
   orca.panels.handle('store.get', async () => {
     await ready
@@ -332,7 +344,7 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
   orca.panels.handle('profile.delete', ({ profileId }) =>
     serialize(async (): Promise<DeleteResult> => {
       await ready
-      if (!store.profiles.some((p) => p.id === profileId)) return { ok: false, error: m().profileNotFound }
+      if (!store.profiles.some((p) => p.id === profileId)) return { ok: false, error: notice('profileNotFound') }
       return { ok: true, store: await commit(removeProfile(store, profileId)) }
     })
   )
@@ -340,8 +352,8 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
   orca.panels.handle('provider.delete', ({ providerId }) =>
     serialize(async (): Promise<DeleteResult> => {
       await ready
-      if (!store.providers.some((p) => p.id === providerId)) return { ok: false, error: m().providerNotFound }
-      const removed = removeProvider(store, providerId, m())
+      if (!store.providers.some((p) => p.id === providerId)) return { ok: false, error: notice('providerNotFound') }
+      const removed = removeProvider(store, providerId, validationNotices)
       if ('error' in removed) return { ok: false, error: removed.error }
       return { ok: true, store: await commit(removed.store) }
     })
@@ -350,7 +362,7 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
   orca.panels.handle('profile.favorite', ({ profileId, favorite }) =>
     serialize(async (): Promise<DeleteResult> => {
       await ready
-      const changed = setFavorite(store, profileId, favorite, m())
+      const changed = setFavorite(store, profileId, favorite, validationNotices)
       if ('error' in changed) return { ok: false, error: changed.error }
       return { ok: true, store: changed.store === store ? store : await commit(changed.store) }
     })
@@ -374,7 +386,7 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
     const enabled = lastFound ? enabledAgents(lastFound, deps.readSettings()) : (await listInventory()).agents
     if (spec && !enabled.includes(spec.id)) return m().agentDisabled(spec.label)
     const result = await launchProfile({ profileId: profile.id }, source)
-    return result.ok ? m().launched(profile.name) : result.reason
+    return result.ok ? m().launched(profile.name) : formatFeedback(result.reason, m())
   }
 
   orca.commands.register('agentProfiles.relaunchLast', async () => {
@@ -403,38 +415,38 @@ export async function activateWith(orca: OrcaWorkerApi, deps: InventoryDeps): Pr
     const fromPending = pending
     pending = null
 
-    const deny = (reason: string, why: string) => {
+    const deny = (reason: Feedback, why: string) => {
       lastDenyReason = reason
       orca.log(`deny profile=${fromPending.profile.id} reason=${why}`)
-      return { deny: reason }
+      return { deny: formatFeedback(reason, m()) }
     }
     // При задержке хука нельзя молча запускать Claude с другим платёжным аккаунтом.
     // Пока нет идентификатора запроса, такой же параллельный запуск тоже может быть отклонён.
     const age = Date.now() - fromPending.at
     if (age < 0 || age >= PENDING_TTL_MS) {
-      return deny(m().launchExpired, 'launch-expired')
+      return deny(notice('launchExpired'), 'launch-expired')
     }
     const chosen = store.profiles.find((p) => p.id === fromPending.profile.id)
-    if (!chosen) return deny(m().profileNotFound, 'missing')
+    if (!chosen) return deny(notice('profileNotFound'), 'missing')
     const spec = agentById(chosen.agentId)
-    if (!spec) return deny(m().agentUnknown, 'agent-unknown')
+    if (!spec) return deny(notice('agentUnknown'), 'agent-unknown')
     // Le store vient d'un stockage non fiable (éditions à la main) : on revérifie ici ce que validateProfile garantit à l'écriture.
-    if (chosen.providerId !== null && !spec.supportsProvider) return deny(m().providerClaudeOnly, 'provider-claude-only')
-    if (chosen.providerId !== null && chosen.model === null) return deny(m().modelRequired, 'model-required')
+    if (chosen.providerId !== null && !spec.supportsProvider) return deny(notice('providerClaudeOnly'), 'provider-claude-only')
+    if (chosen.providerId !== null && chosen.model === null) return deny(notice('modelRequired'), 'model-required')
     const provider = chosen.providerId === null ? null : store.providers.find((p) => p.id === chosen.providerId)
-    if (provider === undefined) return deny(m().profileProviderMissing(chosen.name), 'provider-missing')
+    if (provider === undefined) return deny(notice('profileProviderMissing', chosen.name), 'provider-missing')
     // Хук применяет только тот снимок маршрута, который был проверен перед вызовом agent.launch.
     if (provider !== fromPending.provider || (provider !== null && chosen !== fromPending.profile)) {
-      return deny(m().providerConfirmationChanged, 'provider-confirmation-changed')
+      return deny(notice('providerConfirmationChanged'), 'provider-confirmation-changed')
     }
 
     if (provider !== null) {
       // Перепроверяем также старые записи, которые были сохранены до смены политики.
-      const error = Object.values(validateProvider(store, provider, m()))[0]
+      const error = Object.values(validateProvider(store, provider, validationNotices))[0]
       if (error) return deny(error, 'unsafe-provider')
     }
     const syntax = deps.launchShell()
-    if (provider !== null && !supportsProviders(syntax)) return deny(m().providerShellUnsupported, 'shell-unsupported')
+    if (provider !== null && !supportsProviders(syntax)) return deny(notice('providerShellUnsupported'), 'shell-unsupported')
     const applied = applyProfile(event, spec, chosen, provider, m(), syntax)
     orca.log(`profile=${chosen.id} agent=${chosen.agentId} via=${fromPending.source}`)
     return next({ ...event, ...applied })

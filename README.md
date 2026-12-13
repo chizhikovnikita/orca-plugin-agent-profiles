@@ -1,108 +1,69 @@
-> **Fork** [chizhikovnikita/orca-plugin-agent-profiles](https://github.com/chizhikovnikita/orca-plugin-agent-profiles), derived from [eRom/orca-plugin-agent-profiles](https://github.com/eRom/orca-plugin-agent-profiles). For a reviewed revision, follow the [installation and verification guide](docs/security/SECURE_INSTALLATION.md). Replace `<reviewed-40-hex-commit>` with the full approved SHA.
-> [Security audit and remaining risks](docs/security/ORCA_PLUGINS_SECURITY_AUDIT.md) · [SBOM](docs/security/sbom/bom.cdx.json)
+**Русский | [English](README.en.md)**
 
 # Agent Profiles
 
-**Launch Orca's coding agents with saved profiles: model, effort, extra arguments and, for Claude, a third-party provider such as Ollama or OpenRouter.**
+[README in English](README.en.md) · [Руководство по локализации](LOCALIZATION.md)
 
-![Orca](https://img.shields.io/badge/Orca-%E2%89%A51.4.259-blue) ![macOS and Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
+Плагин добавляет в Orca панель для запуска агентов с сохранёнными профилями. Профиль хранит модель, уровень рассуждений и дополнительные аргументы. Для Claude можно также выбрать поставщика, например Ollama или OpenRouter.
 
-[Install](#install) · [Features](#features) · [Routing](#how-routing-works) · [Access](#what-it-can-access) · [Limits](#requirements-and-limits) · [Development](#development)
+![Панель агентов со списком профилей и командой запуска Claude через Ollama](media/cover.png)
 
-![The Agents panel: one group per enabled agent, each profile showing its model, effort and provider, beside the command a Claude profile launches through Ollama](media/cover.png)
+## Установка
 
-Orca lets you pick an agent, but every launch starts from the same command. Agent Profiles adds an **Agents** panel where each agent you enabled in Orca gets its own group of profiles: *Opus on high effort*, *DeepSeek through Ollama*, *Codex with a custom config*. Select ▷ to launch a profile in the active workspace. Profiles with providers show a confirmation first.
+Используйте полный SHA независимо проверенной ревизии форка. Порядок проверки Git-источника или архива приведён в [инструкции по безопасной установке](docs/security/SECURE_INSTALLATION.md). В Orca откройте **Настройки → Плагины → Добавить плагин → Из Git URL** и подставьте этот SHA в адрес ниже.
 
-## Install
-
-Open **Settings → Plugins → Add plugin → From a Git URL** and paste `https://github.com/chizhikovnikita/orca-plugin-agent-profiles.git#<reviewed-40-hex-commit>`.
-
-Or from the command line:
-
-```sh
-orca plugin install 'https://github.com/chizhikovnikita/orca-plugin-agent-profiles.git#<reviewed-40-hex-commit>'
+```text
+https://github.com/chizhikovnikita/orca-plugin-agent-profiles.git#<reviewed-40-hex-commit>
 ```
 
-Orca shows the access the plugin asks for (see [What it can access](#what-it-can-access)) and enables it once you approve. The panel then appears in the right sidebar under the robot icon.
+Панель откроется по значку робота в правой боковой панели после одобрения доступа.
 
-## Features
+## Профили агентов
 
-- **One group per enabled agent**, sorted alphabetically. A chevron collapses or expands a group, and the collapsed state is remembered across Orca restarts. The groups follow Orca's theme, custom themes included.
-- **Profiles** show an avatar or a monogram, the name, a "model · effort · provider" summary, and a badge on the last profile launched. ▷ launches, ✎ edits.
-- **The form adapts to the agent**: model and effort fields appear only when the agent accepts them (Claude, Codex, Grok, Antigravity, Pi, CodeBuddy and others), extra arguments always.
-- **Providers for Claude**: a base URL, a token and extra environment variables, shared between profiles. Any Anthropic-compatible endpoint works (Ollama, OpenRouter, a local gateway).
-- **Favorites in the status bar**: ☆ pins up to five profiles. Launch a favorite without a provider from its status bar item or the corresponding *Agents: launch favorite* command. A favorite whose agent you disable in Orca keeps its slot. Enable the agent again to unpin it.
-- **Relaunch the last profile** without a provider with `Mod+Alt+L` or *Agents: relaunch last profile*. For a profile with a provider, use the confirmation in the Agents panel.
-- **Avatars**: bundled agent icons and model brand icons, picked in the profile form.
+- Для каждого включённого агента есть своя группа. Orca запоминает, какие группы вы свернули. Список учитывает тему Orca.
+- Нажмите **+**, чтобы создать профиль. Можно выбрать аватар и указать модель и уровень рассуждений, если агент их поддерживает. Дополнительные аргументы доступны для любого агента. ▷ запускает профиль в активной рабочей области, ✎ открывает редактирование. Последний запущенный профиль отмечен в списке.
+- ☆ закрепляет до пяти профилей в строке состояния. Профиль отключённого агента сохраняет позицию в избранном. Чтобы открепить профиль, снова включите агента.
+- `Mod+Alt+L` или команда повторного запуска открывает последний профиль без поставщика. Профиль с поставщиком запускайте из панели с подтверждением.
 
-The panel follows Orca's language: French when Orca is set to French, English otherwise (English and French are the two interface languages). Orca hands a panel its language only when the panel opens, so after changing Orca's language, close and reopen the panel to switch. The shortcut's messages and the launch refusals use the language the panel last saw, which is English until the panel has been opened once.
+## Язык интерфейса
 
-## How routing works
+При первом открытии используется русский язык. Если в Orca выбран французский и вы ещё не выбирали язык плагина, панель откроется на французском. Чтобы применить изменение языка Orca в этом режиме, переоткройте панель.
 
-When you launch a profile, the plugin's `agent.launch.before` hook rewrites the agent's command: it removes any model or effort flag already set in Orca's settings, then adds the profile's own flags and extra arguments. An effort left on *Orca's default* leaves the command untouched.
+Кнопки **Русский** и **English** вверху панели меняют язык сразу. Явный выбор сохраняется при повторном открытии панели, перезапуске и смене языка Orca. Черновики и ошибки открытых форм сохраняются. Меняются также подсказки для избранного в строке состояния и сообщения воркера и команд запуска. Заголовок панели, имена команд в палитре и описания каталога Orca берёт из статического манифеста.
 
-For a Claude profile with a provider, select ▷ in the Agents panel, review the provider name and base URL, then confirm **Launch**. Confirm each launch. Favorites and relaunch commands direct you to the panel for profiles with providers. Model names carry no routing instructions for native Orca launches, CLI commands or automation.
+## Запуск через поставщика Claude
 
-The saved provider base URL controls routing. The launch is refused if the provider name, endpoint or active workspace differs from the confirmation.
+В разделе **Поставщики** создайте запись с базовым URL, ссылкой на токен и при необходимости дополнительными переменными среды. Выберите её в профиле Claude. Для каждого запуска нажмите ▷, сверьте поставщика и базовый URL и подтвердите запуск. Если профиль, поставщик или рабочая область изменились после подтверждения, плагин откажет в запуске. Совпадение имени модели в нативном запуске Orca, CLI или автоматизации не включает маршрутизацию.
 
-### Tokens
+Укажите токен ссылкой вида `$NAME`. Терминальная оболочка раскрывает переменную при запуске. В macOS переменную можно экспортировать в `~/.zshenv`. В Windows добавьте переменную в настройки своей учётной записи Windows и заново войдите в неё. Для локального Ollama доступно тестовое значение `ollama`. Используйте HTTPS, а HTTP только для адресов обратной петли. Не помещайте секреты в URL, аргументы, имена или произвольные переменные. Если старый токен сохранялся в открытом виде, замените его ссылкой и отзовите при раскрытии. Копии могут остаться в резервных данных.
 
-A token written as `$NAME` (for example `$OPENROUTER_API_KEY`) is never read by the plugin. It becomes an assignment at the head of the command, expanded by the terminal's shell, which reads your `~/.zshenv`: the key never passes through the plugin or Orca. If the variable is missing, the shell refuses to start Claude and names it.
+## Полномочия и ограничения
 
-On Windows, the assignment is written for PowerShell (`$env:NAME`), and the variable must exist in your Windows account's environment variables. After adding one, sign out of Windows and back in: Orca's terminals come from a background process that keeps running when you restart Orca, with the variables it started with.
-
-Use a `$NAME` reference for tokens. The nonsecret `ollama` placeholder remains available. Replace legacy literal tokens and rotate them if exposed. Old copies may remain in backups. Do not store secrets in extra variables, URLs or arguments. Remote providers require HTTPS. Local HTTP is limited to loopback.
-
-## What it can access
-
-Orca labels this plugin **Full access**: it runs its own worker process on your machine with your user's rights. Here is exactly what it does with that.
-
-| Capability | Why |
+| Полномочие | Назначение |
 | --- | --- |
-| `workspace:read` | Know the active workspace to launch a profile in it. |
-| `workspace:write` | Focus the terminal of the agent it just launched (Orca opens it in the background otherwise). |
-| `agent:launch` | Launch agents from the panel and rewrite their command in the launch hook. |
-| `storage:own` | Keep profiles, providers and panel state in the plugin's own storage. |
+| `workspace:read` | Узнать активную рабочую область. |
+| `workspace:write` | Перевести фокус в терминал запущенного агента. |
+| `agent:launch` | Запустить агента и применить профиль в хуке запуска. |
+| `storage:own` | Хранить профили, поставщиков, избранное и настройки панели. |
 
-Beyond Orca's API, the worker:
+В Orca плагин имеет полный доступ как доверенный воркер с правами пользователя. Он читает базу настроек Orca для определения включённых агентов и оболочки Windows. В macOS он может искать установленные команды через `zsh -ilc`, а в Windows проверяет `PATH` и `PATHEXT`. У плагина нет собственного сетевого клиента поставщика. Запущенный CLI подключается к указанному адресу. Подробнее о [полномочиях](docs/security/PERMISSIONS.md) и [результатах аудита](docs/security/ORCA_PLUGINS_SECURITY_AUDIT.md).
 
-- **reads** Orca's settings database (`profiles/<id>/profile-state.db` in `~/Library/Application Support/orca` on macOS, `%APPDATA%\orca` on Windows) to know which agents you enabled and, on Windows, which shell Orca's terminals use. It never writes to it.
-- **runs one command on macOS**: a single `zsh -ilc` that looks up each known agent's executable with your real `PATH`. On Windows it runs nothing: it searches the `PATH` Orca gives it, with the extensions of `PATHEXT`.
-- **makes no network request** and collects no data.
+- Поддерживаются macOS и Windows, требуется Orca 1.4.259 или новее. Если настройки Orca прочитать не удалось, панель показывает всех установленных агентов. После включения или отключения агента в Orca нажмите ⟳.
+- Для профилей с поставщиком на Windows используйте PowerShell и локальную рабочую область. Запуск через Command Prompt отклоняется. Для рабочих областей WSL и SSH оболочка может отличаться от настройки Orca.
+- Возобновлённые и восстановленные сессии обходят хук запуска. Избегайте одновременных запусков одного агента. При задержке хука от 15 секунд совпавший запуск отклоняется. Если хук пропущен и панель предупреждает о неприменённом профиле, закройте терминал до ввода текста и проверьте учётную запись.
+- Orca не передаёт плагину возможность задать промпт при запуске. Флаги модели и уровня рассуждений описаны в `src/agents.ts`.
 
-## Requirements and limits
+## Разработка
 
-- **macOS and Windows**. Linux is not tested.
-- **Orca 1.4.259 or later**. On macOS, `zsh` as the login shell for agent detection: if it fails or takes more than 15 seconds, the plugin falls back to the worker's `PATH`, which is less complete.
-- **On Windows, providers need PowerShell** as the terminal shell in Orca's settings (the default). With Command Prompt, profiles still set the model, effort and arguments, but a profile with a provider is refused with a message. Git Bash and WSL, as the terminal shell, are handled like macOS.
-- **On Windows, WSL and SSH workspaces** run the agent in a Linux shell, but the plugin follows the terminal shell set in Orca's settings: a profile with a provider launched there will fail to start. Use it in local workspaces.
-- **No plugin API lists Orca's enabled agents**, so the plugin reads Orca's internal settings format. If that format changes, it falls back to showing every installed agent instead of failing.
-- **Toggling an agent** in Settings > Agents is not picked up live: press ⟳ in the panel.
-- **The agent table** (commands, model and effort flags) is bundled in `src/agents.ts` and must be updated when Orca adds or changes an agent.
-- **No prompt at launch**: Orca does not pass a prompt given by a plugin to the agent.
-- **Resumed and restored sessions are not routed**: Orca does not send them through the launch hook, so they start without the profile.
-- **Concurrent launches of the same agent** can race within the 15-second window while Orca delivers the confirmed profile to its launch hook. Orca's hook supplies no identifier tying it to a particular launch request.
-- **Late hooks** deny the matching launch after 15 seconds. If Orca skips the hook entirely, the warning comes after the terminal starts. Close it before entering any prompt and check the active account. Avoid parallel launches of the same agent.
-
-## Development
+Запустите локальные наборы тестов из корня репозитория в Node.js 24 или новее.
 
 ```sh
-orca plugin dev load .     # run the folder in Orca, writes the typings to .orca/types
-orca plugin test . --json  # unit tests
-bunx tsc -p .              # type check
-orca plugin validate . --json
-orca plugin check . --json
+node --test scripts/test-pure.mjs
+git diff --check
 ```
 
-In development mode, Orca ties the approval to the folder's content: any file change disables the plugin until you approve it again. For daily use, install a frozen copy with `orca plugin install .`.
+Проверки панели и воркера в Orca и проверку типов с `.orca/types` выполняйте в изолированном тестовом профиле в ВМ. Порядок описан в [руководстве по безопасной установке](docs/security/SECURE_INSTALLATION.md). Обновлять контрольные суммы и SBOM можно после независимого ревью.
 
-## Credits
+## Авторство и лицензия
 
-- Agent icons come from [Orca](https://github.com/stablyai/orca) (MIT), see [`agent-icons/SOURCES.md`](agent-icons/SOURCES.md).
-- Model avatars come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT), see [`avatars/SOURCES.md`](avatars/SOURCES.md). Brand icons are trademarks of their respective owners and only identify a provider or model.
-
-Agent Profiles is a community plugin, not made or endorsed by Stably or by any of the agent vendors.
-
-## License
-
-[MIT](LICENSE)
+Форк [chizhikovnikita/orca-plugin-agent-profiles](https://github.com/chizhikovnikita/orca-plugin-agent-profiles) основан на [eRom/orca-plugin-agent-profiles](https://github.com/eRom/orca-plugin-agent-profiles). Значки агентов взяты из Orca, аватары моделей из Lobe Icons. Происхождение файлов указано в [agent-icons/SOURCES.md](agent-icons/SOURCES.md) и [avatars/SOURCES.md](avatars/SOURCES.md). Плагин разработан сообществом. Условия распространения приведены в [лицензии MIT](LICENSE).

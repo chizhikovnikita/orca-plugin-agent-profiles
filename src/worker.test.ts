@@ -1,12 +1,12 @@
 // Joue le worker comme Orca le ferait : requêtes du panneau, commande, et hook déclenché pendant agent.launch.
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { agentById } from './agents'
-import { MESSAGES } from './copy'
+import { formatFeedback, MESSAGES, notice } from './copy'
 import type { InventoryDeps } from './inventory'
 import { splitWords } from './launch'
 import { EMPTY_STORE, MAX_FAVORITES, STORE_KEY, type Profile, type Store } from './store'
 import { AGY_CMD, ARGON, CLAUDE_CMD, CODEX_CMD, DEEPSEEK, fakeDeps, HARNESS, LUNA, OLLAMA, OPENROUTER, OPUS, SAMPLE_STORE } from './test-fixtures'
-import { activateWith, favoriteCommandId, favoriteItemId, LOCALE_KEY } from './worker'
+import { activateWith, favoriteCommandId, favoriteItemId, INTERFACE_LANGUAGE_KEY, LOCALE_KEY } from './worker'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -57,7 +57,7 @@ const mountBare = (host: ReturnType<typeof mockHost>, deps: InventoryDeps = fake
 /** Comme Orca : le panneau annonce sa langue à son montage. Les tests historiques attendent le français. */
 async function mountV2(host: ReturnType<typeof mockHost>, deps: InventoryDeps = fakeDeps().deps, locale = 'fr-FR') {
   const worker = await mountBare(host, deps)
-  await worker.request('locale.set', { locale })
+  await worker.request('interfaceLanguage.set', { interfaceLanguage: locale.startsWith('fr') ? 'fr' : locale.startsWith('en') ? 'en' : 'ru' })
   return worker
 }
 
@@ -124,7 +124,7 @@ test('saves a valid profile and refuses a duplicate model', async () => {
   const duplicate = await worker.request('profile.save', {
     profile: { ...glm, id: '', name: 'Autre', model: 'deepseek-v4.1-flash:cloud' }
   })
-  assert.deepEqual(duplicate, { ok: false, errors: { model: COPY.modelTaken('DeepSeek 4.1 Flash') } })
+  assert.deepEqual(duplicate, { ok: false, errors: { model: notice('modelTaken', 'DeepSeek 4.1 Flash') } })
   assert.deepEqual(host.data().storage[STORE_KEY], before)
   await worker.deactivate()
 })
@@ -152,7 +152,7 @@ test('persists a provider trimmed and refuses to delete one in use', async () =>
 
   assert.deepEqual(await worker.request('provider.delete', { providerId: OLLAMA.id }), {
     ok: false,
-    error: COPY.providerInUse('DeepSeek 4.1 Flash')
+    error: notice('providerInUse', 'DeepSeek 4.1 Flash')
   })
   await worker.deactivate()
 })
@@ -163,7 +163,7 @@ test('deletes a profile and reports an unknown one', async () => {
   assert.equal(deleted.ok, true)
   if (!deleted.ok) return
   assert.ok(!deleted.store.profiles.some((p) => p.id === DEEPSEEK.id))
-  assert.deepEqual(await worker.request('profile.delete', { profileId: 'nope' }), { ok: false, error: COPY.profileNotFound })
+  assert.deepEqual(await worker.request('profile.delete', { profileId: 'nope' }), { ok: false, error: notice('profileNotFound') })
   await worker.deactivate()
 })
 
@@ -214,7 +214,7 @@ test('posts agents.changed only when the enabled agents change', async () => {
 test('does not launch without a focused workspace', async () => {
   const host = mockHost({ storage: { [STORE_KEY]: SAMPLE_STORE }, results: { 'workspace.readContext': null } })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), { ok: false, reason: COPY.noWorkspace })
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), { ok: false, reason: notice('noWorkspace') })
   assert.equal(host.callsOf('agent.launch').length, 0)
   await worker.deactivate()
 })
@@ -227,7 +227,7 @@ test('a launch whose hook never ran reports that routing did not take', async ()
   const worker = await mountV2(host)
   assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
-    reason: COPY.routingNotTaken
+    reason: notice('routingNotTaken')
   })
   // Le Claude non routé tourne sur le compte Anthropic : son terminal passe au premier plan pour être fermé.
   assert.deepEqual(host.callsOf('terminal.focus'), [{ terminalId: 't1' }])
@@ -299,7 +299,7 @@ test('does not apply a pending Claude profile to another agent\'s launch', async
   const worker = await mountV2(host)
   assert.deepEqual(await worker.request('profile.launch', { profileId: OPUS.id }), {
     ok: false,
-    reason: COPY.profileNotApplied('Opus')
+    reason: notice('profileNotApplied', 'Opus')
   })
   assert.deepEqual(await state.fired, { kind: 'continue', event: native })
   // Même sans routage, le terminal existe : il passe au premier plan.
@@ -330,7 +330,7 @@ test('refuses a profile whose agent the table does not know', async () => {
     results: { 'workspace.readContext': CONTEXT, 'agent.launch': { terminalId: 't1' } }
   })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', { profileId: retired.id }), { ok: false, reason: COPY.agentUnknown })
+  assert.deepEqual(await worker.request('profile.launch', { profileId: retired.id }), { ok: false, reason: notice('agentUnknown') })
   assert.equal(host.callsOf('agent.launch').length, 0)
   await worker.deactivate()
 })
@@ -341,7 +341,7 @@ test('a provider removed before confirmation cannot launch the agent', async () 
   const worker = await mountV2(host)
   assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
-    reason: COPY.profileProviderMissing('DeepSeek 4.1 Flash')
+    reason: notice('profileProviderMissing', 'DeepSeek 4.1 Flash')
   })
   assert.equal(host.callsOf('agent.launch').length, 0)
   assert.equal(worker.posts.filter((p) => p.event === 'store.changed').length, 0)
@@ -360,7 +360,7 @@ test('the hook refuses a hand-edited store that puts a provider on a non-Claude 
   const worker = await mountV2(host)
   assert.deepEqual(await worker.request('profile.launch', approved(ARGON)), {
     ok: false,
-    reason: COPY.providerClaudeOnly
+    reason: notice('providerClaudeOnly')
   })
   assert.deepEqual(await state.fired, { kind: 'deny', reason: COPY.providerClaudeOnly })
   await worker.deactivate()
@@ -375,7 +375,7 @@ test('under cmd, the hook refuses a provider profile and writes a plain profile 
   const worker = await mountV2(host, { ...deps, launchShell: () => 'cmd' })
   assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
-    reason: COPY.providerShellUnsupported
+    reason: notice('providerShellUnsupported')
   })
   assert.deepEqual(await state.fired, { kind: 'deny', reason: COPY.providerShellUnsupported })
   assert.deepEqual(await worker.request('profile.launch', { profileId: OPUS.id }), { ok: true })
@@ -403,7 +403,7 @@ test('the hook refuses a hand-edited store that routes a Claude profile without 
   const worker = await mountV2(host)
   assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
-    reason: COPY.modelRequired
+    reason: notice('modelRequired')
   })
   assert.deepEqual(await state.fired, { kind: 'deny', reason: COPY.modelRequired })
   await worker.deactivate()
@@ -468,7 +468,7 @@ test('a pending profile deleted before the hook ran refuses the launch', async (
   const worker = await mountV2(host)
   assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
-    reason: COPY.profileNotFound
+    reason: notice('profileNotFound')
   })
   assert.deepEqual(await state.fired, { kind: 'deny', reason: COPY.profileNotFound })
   assert.equal(((await state.deleted) as { ok: boolean }).ok, true)
@@ -497,7 +497,7 @@ test('a late launch is denied instead of falling back to the default account', a
     const result = await worker.request('profile.launch', approved(QWEN, OPENROUTER))
     assert.deepEqual(await state.fired, { kind: 'deny', reason: COPY.launchExpired })
     assert.deepEqual(worker.logs.filter((line) => line.startsWith('profile=')), [])
-    assert.deepEqual(result, { ok: false, reason: COPY.launchExpired })
+    assert.deepEqual(result, { ok: false, reason: notice('launchExpired') })
     const native = launch(CLAUDE_CMD)
     assert.deepEqual(await worker.hooks.fire('agent.launch.before', native), { kind: 'continue', event: native })
   } finally {
@@ -549,7 +549,7 @@ test('an agent.launch that throws after the hook denied reports the deny reason 
   const worker = await mountV2(host)
   assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
-    reason: COPY.modelRequired
+    reason: notice('modelRequired')
   })
   assert.equal(((await state.fired) as { kind: string }).kind, 'deny')
   // Aucune entrée en attente : un lancement natif ultérieur passe tel quel.
@@ -615,7 +615,7 @@ test('requires a current provider confirmation from the panel', async () => {
   const host = mockHost({ storage: { [STORE_KEY]: SAMPLE_STORE }, results: { 'workspace.readContext': CONTEXT } })
   const worker = await mountV2(host)
   assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), {
-    ok: false, reason: COPY.providerConfirmationRequired
+    ok: false, reason: notice('providerConfirmationRequired')
   })
   for (const confirmation of [
     approved(DEEPSEEK, OPENROUTER).confirmation,
@@ -623,7 +623,7 @@ test('requires a current provider confirmation from the panel', async () => {
     { ...approved(DEEPSEEK).confirmation, workspaceId: 'w2' }
   ]) {
     assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id, confirmation }), {
-      ok: false, reason: COPY.providerConfirmationChanged
+      ok: false, reason: notice('providerConfirmationChanged')
     })
   }
   assert.equal(host.callsOf('agent.launch').length, 0)
@@ -640,7 +640,7 @@ test('a provider changed after agent.launch starts is refused by the hook', asyn
   const worker = await mountV2(host)
   assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
-    reason: COPY.providerConfirmationChanged
+    reason: notice('providerConfirmationChanged')
   })
   assert.deepEqual(await state.fired, { kind: 'deny', reason: COPY.providerConfirmationChanged })
   assert.equal(host.callsOf('terminal.focus').length, 0)
@@ -776,7 +776,7 @@ test('a panel profile the hook never saw does not leak into a later native launc
   const result = await worker.request('profile.launch', { profileId: LUNA.id })
   await Promise.all(fired)
   assert.equal(result.ok, false)
-  assert.ok(!('reason' in result) || result.reason !== COPY.profileProviderMissing('DeepSeek 4.1 Flash'))
+  assert.ok(!('reason' in result) || formatFeedback(result.reason, COPY) !== COPY.profileProviderMissing('DeepSeek 4.1 Flash'))
   // Un lancement codex natif, plus tard (moins de 15 s), reste tel qu'Orca l'a préparé.
   const native = launch(CODEX_CMD, 'codex')
   assert.deepEqual(await worker.hooks.fire('agent.launch.before', native), { kind: 'continue', event: native })
@@ -817,84 +817,101 @@ test('stays quiet when the settings are readable and the shell answered', async 
   await worker.deactivate()
 })
 
-// Langue du worker (AC-4) : les textes anglais sont écrits en clair, pas lus dans le dictionnaire, pour que le test morde.
-
-test('the worker speaks English until a panel announces a language', async () => {
+test('the worker starts in Russian before a panel mounts', async () => {
   const worker = await mountBare(mockHost())
-  assert.equal(await worker.command('agentProfiles.relaunchLast'), 'No profile launched yet.')
-  assert.deepEqual(await worker.request('profile.delete', { profileId: 'nope' }), { ok: false, error: 'Profile not found.' })
+  assert.equal(await worker.command('agentProfiles.relaunchLast'), 'Вы ещё не запускали ни одного профиля агента.')
+  assert.deepEqual(await worker.request('profile.delete', { profileId: 'nope' }), { ok: false, error: notice('profileNotFound') })
   await worker.deactivate()
 })
 
-test('after an English panel, relaunch and validation refusals answer in English', async () => {
+test('an explicit English preference updates commands while replies retain typed copy and arguments', async () => {
   const host = mockHost({
     storage: { [STORE_KEY]: SAMPLE_STORE },
     results: { 'workspace.readContext': null }
   })
-  const worker = await mountV2(host, fakeDeps().deps, 'en-US')
+  const worker = await mountV2(host)
+  assert.deepEqual(await worker.request('interfaceLanguage.set', { interfaceLanguage: 'en' }), { locale: 'en', interfaceLanguage: 'en' })
   assert.equal(await worker.command('agentProfiles.relaunchLast'), 'No profile launched yet.')
   assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK)), {
     ok: false,
-    reason: 'Open a workspace to launch a profile.'
+    reason: notice('noWorkspace')
   })
   const invalid = await worker.request('provider.save', { provider: { ...OLLAMA, id: 'x', baseUrl: 'localhost' } })
-  assert.deepEqual(invalid, { ok: false, errors: { baseUrl: 'The URL must start with http:// or https://.' } })
+  assert.deepEqual(invalid, { ok: false, errors: { baseUrl: notice('baseUrlScheme') } })
   assert.deepEqual(await worker.request('profile.launch', { profileId: DEEPSEEK.id }), {
     ok: false,
-    reason: 'Open the Agents panel and confirm the provider to launch this profile.'
+    reason: notice('providerConfirmationRequired')
   })
   await worker.deactivate()
 })
 
-test('relaunch speaks English after en-US and French after fr-FR, the last announcement winning', async () => {
-  const host = mockHost({
-    storage: { [STORE_KEY]: { ...SAMPLE_STORE, lastProfileId: ARGON.id } },
-    results: { 'workspace.readContext': CONTEXT, 'agent.launch': { terminalId: 't1' } }
-  })
-  const worker = await mountBare(host, fakeDeps(['claude']).deps)
-  await worker.request('locale.set', { locale: 'en-US' })
-  assert.equal(await worker.command('agentProfiles.relaunchLast'), 'Antigravity is disabled in Orca.')
-  await worker.request('locale.set', { locale: 'fr-FR' })
-  assert.equal(await worker.command('agentProfiles.relaunchLast'), 'Antigravity est désactivé dans Orca.')
-  await worker.request('locale.set', { locale: 'de-DE' })
-  assert.equal(await worker.command('agentProfiles.relaunchLast'), 'Antigravity is disabled in Orca.')
-  await worker.deactivate()
-})
-
-test('any French variant is French, any other language is English', async () => {
+test('Russian is the default even when Orca reports another language', async () => {
   const worker = await mountBare(mockHost())
-  for (const [tag, expected] of [['fr', 'fr'], ['fr-CA', 'fr'], ['FR_be', 'fr'], ['frisian', 'en'], ['en-GB', 'en'], ['', 'en']] as const) {
+  for (const [tag, expected] of [['fr', 'ru'], ['fr-CA', 'ru'], ['FR_be', 'ru'], ['frisian', 'ru'], ['en-GB', 'ru'], ['', 'ru']] as const) {
     await worker.request('locale.set', { locale: tag })
     assert.equal(await worker.command('agentProfiles.relaunchLast'), MESSAGES[expected].noLastProfile, tag)
   }
+  await worker.request('interfaceLanguage.set', { interfaceLanguage: 'ru' })
+  assert.deepEqual(await worker.request('locale.set', { locale: 'fr-FR' }), { locale: 'ru', interfaceLanguage: 'ru' })
+  assert.equal(await worker.command('agentProfiles.relaunchLast'), MESSAGES.ru.noLastProfile)
   await worker.deactivate()
 })
 
-test('the last announced language survives a worker restart, in its own storage key', async () => {
+test('both explicit choices survive restarts and host announcements without touching saved profiles', async () => {
   const legacy = { version: 1, providers: [], profiles: [{ id: 'old' }] }
-  const host = mockHost({ storage: { 'store.v1': legacy, [STORE_KEY]: SAMPLE_STORE } })
-  const first = await mountV2(host, fakeDeps().deps, 'fr-FR')
-  await first.deactivate()
-  assert.equal(host.data().storage[LOCALE_KEY], 'fr')
-
-  // Nouveau worker sur le même stockage, aucun panneau : il parle toujours français.
-  const second = await mountBare(host)
-  assert.equal(await second.command('agentProfiles.relaunchLast'), 'Aucun profil lancé pour l\'instant.')
-  await second.request('locale.set', { locale: 'en-US' })
-  await second.deactivate()
-  assert.equal(host.data().storage[LOCALE_KEY], 'en')
-
-  const third = await mountBare(host)
-  assert.equal(await third.command('agentProfiles.relaunchLast'), 'No profile launched yet.')
-  await third.deactivate()
-
-  // La langue ne touche ni au store v2 ni au store v1.
+  const host = mockHost({ storage: { 'store.v1': legacy, [STORE_KEY]: SAMPLE_STORE, [LOCALE_KEY]: 'fr' } })
+  let worker = await mountBare(host)
+  assert.equal(await worker.command('agentProfiles.relaunchLast'), MESSAGES.fr.noLastProfile)
+  for (const interfaceLanguage of ['en', 'ru'] as const) {
+    await worker.request('interfaceLanguage.set', { interfaceLanguage })
+    await worker.deactivate()
+    assert.equal(host.data().storage[INTERFACE_LANGUAGE_KEY], interfaceLanguage)
+    worker = await mountBare(host)
+    assert.equal(await worker.command('agentProfiles.relaunchLast'), MESSAGES[interfaceLanguage].noLastProfile)
+    assert.deepEqual(await worker.request('locale.set', { locale: 'fr-FR' }), { locale: interfaceLanguage, interfaceLanguage })
+    assert.equal(host.data().storage[LOCALE_KEY], 'fr')
+  }
   assert.deepEqual(host.data().storage[STORE_KEY], SAMPLE_STORE)
   assert.deepEqual(host.data().storage['store.v1'], legacy)
-  assert.notEqual(LOCALE_KEY, STORE_KEY)
+  await worker.deactivate()
 })
 
-test('a language announced while the storage is still being read wins over the stored one', async () => {
+test('overlapping language writes publish in order without losing the explicit choice', async () => {
+  const host = mockHost({ storage: { [LOCALE_KEY]: 'fr' } })
+  const worker = await mountBare(host)
+  await Promise.all([
+    worker.request('interfaceLanguage.set', { interfaceLanguage: 'en' }),
+    worker.request('locale.set', { locale: 'de-DE' }),
+    worker.request('interfaceLanguage.set', { interfaceLanguage: 'ru' })
+  ])
+  assert.equal(host.data().storage[INTERFACE_LANGUAGE_KEY], 'ru')
+  assert.equal(host.data().storage[LOCALE_KEY], 'fr')
+  assert.deepEqual(worker.posts.filter((post) => post.event === 'language.changed').map((post) => post.payload), [
+    { locale: 'en', interfaceLanguage: 'en' }, { locale: 'ru', interfaceLanguage: 'ru' }
+  ])
+  await worker.deactivate()
+})
+
+test('a failed preference write keeps the previous worker language and publishes no change', async () => {
+  const host = mockHost({
+    storage: { [STORE_KEY]: SAMPLE_STORE, [LOCALE_KEY]: 'fr' },
+    results: {
+      'storage.set': () => { throw hostError('unavailable', 'storage busy') }
+    }
+  })
+  const worker = await mountBare(host)
+  const outcome = await worker.request('interfaceLanguage.set', { interfaceLanguage: 'ru' }).then(
+    () => 'saved',
+    () => 'failed'
+  )
+  assert.equal(outcome, 'failed')
+  assert.equal(await worker.command('agentProfiles.relaunchLast'), MESSAGES.fr.noLastProfile)
+  assert.equal(host.data().storage[INTERFACE_LANGUAGE_KEY], undefined)
+  assert.ok(!worker.posts.some((post) => post.event === 'language.changed'))
+  await worker.deactivate()
+})
+
+test('a preference saved while storage is being read wins over the stored one', async () => {
   // Une lecture lente rend « en » : l'annonce « fr » du panneau, arrivée entre-temps, est plus récente et doit rester.
   const host = mockHost({
     results: {
@@ -909,13 +926,13 @@ test('a language announced while the storage is still being read wins over the s
     { default: (orca) => { void activateWith(orca, fakeDeps().deps); return Promise.resolve() } },
     { host }
   )
-  await worker.request('locale.set', { locale: 'fr-FR' })
+  await worker.request('interfaceLanguage.set', { interfaceLanguage: 'fr' })
   assert.equal(await worker.command('agentProfiles.relaunchLast'), MESSAGES.fr.noLastProfile)
-  assert.equal(host.data().storage[LOCALE_KEY], 'fr')
+  assert.equal(host.data().storage[INTERFACE_LANGUAGE_KEY], 'fr')
   await worker.deactivate()
 })
 
-test('a failing read of the stored language falls back to English, is logged with its code, and does not break activation', async () => {
+test('a failing read of the stored language falls back to Russian, is logged with its code, and does not break activation', async () => {
   const host = mockHost({
     results: {
       'storage.get': (params: unknown) => {
@@ -925,19 +942,20 @@ test('a failing read of the stored language falls back to English, is logged wit
     }
   })
   const worker = await mountBare(host)
-  assert.equal(await worker.command('agentProfiles.relaunchLast'), MESSAGES.en.noLastProfile)
+  assert.equal(await worker.command('agentProfiles.relaunchLast'), MESSAGES.ru.noLastProfile)
   assert.ok(worker.logs.includes('locale read failed code=unavailable'), worker.logs.join('|'))
   // Le store, lui, est chargé normalement.
   assert.deepEqual(await worker.request('store.get'), EMPTY_STORE)
   await worker.deactivate()
 })
 
-test('an unreadable stored language falls back to English and is replaced on the next announcement', async () => {
-  const host = mockHost({ storage: { [LOCALE_KEY]: 'klingon' } })
+test('legacy automatic English and invalid preferences fall back to Russian', async () => {
+  const host = mockHost({ storage: { [LOCALE_KEY]: 'en', [INTERFACE_LANGUAGE_KEY]: 'invalid' } })
   const worker = await mountBare(host)
-  assert.equal(await worker.command('agentProfiles.relaunchLast'), 'No profile launched yet.')
+  assert.equal(await worker.command('agentProfiles.relaunchLast'), MESSAGES.ru.noLastProfile)
   await worker.request('locale.set', { locale: 'en-US' })
-  assert.equal(host.data().storage[LOCALE_KEY], 'en')
+  assert.equal(host.data().storage[LOCALE_KEY], 'ru')
+  assert.equal(host.data().storage[INTERFACE_LANGUAGE_KEY], 'invalid')
   await worker.deactivate()
 })
 
@@ -978,7 +996,7 @@ test('at startup, without any panel, the stored favorites fill the status bar in
     id: 'favorite-1',
     text: 'Luna',
     icon: 'star',
-    tooltip: MESSAGES.en.favoriteTooltip('Luna', 'Codex'),
+    tooltip: MESSAGES.ru.favoriteTooltip('Luna', 'Codex'),
     visible: true
   })
   assert.equal(shown['favorite-2']?.text, 'Opus')
@@ -1011,7 +1029,7 @@ test('a sixth favorite is refused and leaves the store unchanged', async () => {
   const full: Store = { ...SAMPLE_STORE, profiles: [...SAMPLE_STORE.profiles, ...extra], favoriteIds: [OPUS.id, LUNA.id, ARGON.id, 'a', 'b'] }
   const host = mockHost({ storage: { [STORE_KEY]: full } })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.favorite', { profileId: HARNESS.id, favorite: true }), { ok: false, error: COPY.favoritesFull(5) })
+  assert.deepEqual(await worker.request('profile.favorite', { profileId: HARNESS.id, favorite: true }), { ok: false, error: notice('favoritesFull', 5) })
   assert.deepEqual(host.data().storage[STORE_KEY], full)
   await worker.deactivate()
 })
@@ -1042,14 +1060,18 @@ test('an empty favorite slot or a disabled agent launches nothing and says why',
   await worker.deactivate()
 })
 
-test('the status bar tooltips follow the announced language', async () => {
+test('the status bar tooltips switch with the explicit language, keeping slots and names', async () => {
   const host = mockHost({ storage: { [STORE_KEY]: { ...SAMPLE_STORE, favoriteIds: [LUNA.id] } } })
-  const worker = await mountV2(host, fakeDeps().deps, 'en-US')
-  await pause()
-  assert.equal(statusBar(host)['favorite-1']?.tooltip, MESSAGES.en.favoriteTooltip('Luna', 'Codex'))
-  await worker.request('locale.set', { locale: 'fr-FR' })
+  const worker = await mountV2(host)
   await pause()
   assert.equal(statusBar(host)['favorite-1']?.tooltip, MESSAGES.fr.favoriteTooltip('Luna', 'Codex'))
+  await worker.request('interfaceLanguage.set', { interfaceLanguage: 'en' })
+  await pause()
+  assert.equal(statusBar(host)['favorite-1']?.tooltip, 'Launch Luna (Codex)')
+  await worker.request('interfaceLanguage.set', { interfaceLanguage: 'ru' })
+  await pause()
+  assert.equal(statusBar(host)['favorite-1']?.tooltip, 'Запустить Luna (Codex)')
+  assert.deepEqual(visibleTexts(host), ['Luna'])
   await worker.deactivate()
 })
 
@@ -1096,7 +1118,7 @@ test('legacy literal tokens stop the request before agent.launch', async () => {
   const store = { ...SAMPLE_STORE, providers: [legacy, OPENROUTER] }
   const host = mockHost({ storage: { [STORE_KEY]: store }, results: { 'workspace.readContext': CONTEXT } })
   const worker = await mountV2(host)
-  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK, legacy)), { ok: false, reason: COPY.literalToken })
+  assert.deepEqual(await worker.request('profile.launch', approved(DEEPSEEK, legacy)), { ok: false, reason: notice('literalToken') })
   assert.equal(host.callsOf('agent.launch').length, 0)
   await worker.deactivate()
 })
