@@ -879,7 +879,7 @@ test('changing language leaves the provider launch confirmation intact', async (
   assert.notEqual(view.find({ text: endpoint }), null)
   await view.press({ text: 'Русский' })
   assert.notEqual(view.find({ text: endpoint }), null)
-  assert.deepEqual(launchInputs, [])
+  assert.equal(launchInputs.length, 0)
   await view.press({ text: 'Запустить DeepSeek 4.1 Flash' })
   assert.deepEqual(launchInputs[0]?.confirmation, {
     providerId: 'ollama', name: 'Ollama', baseUrl: endpoint, workspaceId: focused.workspaceId
