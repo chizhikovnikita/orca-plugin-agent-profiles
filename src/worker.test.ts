@@ -4,6 +4,7 @@ import { agentById } from './agents'
 import { formatFeedback, MESSAGES, notice } from './copy'
 import type { InventoryDeps } from './inventory'
 import { splitWords } from './launch'
+import type { SaveResult } from './protocol'
 import { EMPTY_STORE, MAX_FAVORITES, STORE_KEY, type Profile, type Store } from './store'
 import { AGY_CMD, ARGON, CLAUDE_CMD, CODEX_CMD, DEEPSEEK, fakeDeps, HARNESS, LUNA, OLLAMA, OPENROUTER, OPUS, SAMPLE_STORE } from './test-fixtures'
 import { activateWith, favoriteCommandId, favoriteItemId, INTERFACE_LANGUAGE_KEY, LOCALE_KEY } from './worker'
@@ -633,8 +634,13 @@ test('requires a current provider confirmation from the panel', async () => {
 test('a provider changed after agent.launch starts is refused by the hook', async () => {
   const state: { fired?: Promise<unknown> } = {}
   const host = launchingHost(state, async () => {
-    const saved = await worker.request('provider.save', { provider: { ...OLLAMA, baseUrl: 'https://updated.example.test' } })
-    assert.equal(saved.ok, true)
+    // The panel bridge answers this save while the launch is still in flight.
+    // worker.request() would also wait for the pending launch to finish.
+    const { output } = await host.bridge.call('plugin.request', {
+      name: 'provider.save',
+      input: { provider: { ...OLLAMA, baseUrl: 'https://updated.example.test' } }
+    }) as { output: SaveResult }
+    assert.equal(output.ok, true)
     return worker.hooks.fire('agent.launch.before', launch(CLAUDE_CMD))
   }, { [STORE_KEY]: SAMPLE_STORE })
   const worker = await mountV2(host)
@@ -953,8 +959,8 @@ test('legacy automatic English and invalid preferences fall back to Russian', as
   const host = mockHost({ storage: { [LOCALE_KEY]: 'en', [INTERFACE_LANGUAGE_KEY]: 'invalid' } })
   const worker = await mountBare(host)
   assert.equal(await worker.command('agentProfiles.relaunchLast'), MESSAGES.ru.noLastProfile)
-  await worker.request('locale.set', { locale: 'en-US' })
-  assert.equal(host.data().storage[LOCALE_KEY], 'ru')
+  assert.deepEqual(await worker.request('locale.set'), { locale: 'ru', interfaceLanguage: null })
+  assert.equal(host.data().storage[LOCALE_KEY], 'en')
   assert.equal(host.data().storage[INTERFACE_LANGUAGE_KEY], 'invalid')
   await worker.deactivate()
 })
