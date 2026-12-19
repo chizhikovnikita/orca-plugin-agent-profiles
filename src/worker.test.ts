@@ -636,10 +636,15 @@ test('a provider changed after agent.launch starts is refused by the hook', asyn
   const host = launchingHost(state, async () => {
     // The panel bridge answers this save while the launch is still in flight.
     // worker.request() would also wait for the pending launch to finish.
-    const { output } = await host.bridge.call('plugin.request', {
+    const { bridge } = host as ReturnType<typeof mockHost> & {
+      bridge: {
+        call(method: 'plugin.request', params: { name: 'provider.save'; input: { provider: typeof OLLAMA } }): Promise<{ output: SaveResult }>
+      }
+    }
+    const { output } = await bridge.call('plugin.request', {
       name: 'provider.save',
       input: { provider: { ...OLLAMA, baseUrl: 'https://updated.example.test' } }
-    }) as { output: SaveResult }
+    })
     assert.equal(output.ok, true)
     return worker.hooks.fire('agent.launch.before', launch(CLAUDE_CMD))
   }, { [STORE_KEY]: SAMPLE_STORE })
